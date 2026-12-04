@@ -1,47 +1,52 @@
 # h2run
 
-h2run gives each Hoffman2 job a receipt. The goal is to let a labmate see exactly what ran and replay it from the same source and inputs.
+Source snapshots and run receipts for research on UCLA's Hoffman2 cluster.
 
-The starter CLI creates a local source snapshot from a clean Git commit. It packages the committed files and records the job script and archive checksums in a versioned JSON receipt. The snapshot runs entirely on your laptop.
+`h2run` packages the committed source for a Slurm job and records which Git revision it came from. Share the archive and receipt so a labmate can verify the exact source and job script.
 
-## Install for development
+## Quickstart
 
-Use Python 3.10 or later and Git.
+Requires Python 3.10 or later and Git.
 
 ```bash
+git clone https://github.com/kumarsaaditya/h2run.git
+cd h2run
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e .
-h2run --help
+python -m pip install .
 ```
 
-You can also run the CLI without installing it while working in this checkout.
-
-```bash
-PYTHONPATH=src python3 -m h2run --help
-```
-
-## Create a snapshot
-
-After committing the project files, run this from the repository root.
+Create a snapshot of the included smoke job.
 
 ```bash
 mkdir -p .h2run
 h2run snapshot examples/smoke/job.slurm --out .h2run/smoke
+cat .h2run/smoke/receipt.json
 ```
 
-The output directory must be new. It contains `source.tar.gz` and `receipt.json`. Jobs and source come from `HEAD`. Uncommitted changes must be committed before snapshotting.
+Run `h2run snapshot JOB_SCRIPT --out DIRECTORY` from a clean Git checkout with a committed job script. The output directory must be new and its parent must already exist.
 
-The self-contained example runs without Slurm as well.
+## Snapshot output
 
-```bash
-python3 examples/smoke/workload.py --output .h2run/smoke-result.json
-```
+| File | Contents |
+| --- | --- |
+| `source.tar.gz` | Source archive generated from the repository's `HEAD` commit. |
+| `receipt.json` | Receipt schema version, Git commit, repository-relative job script path, and SHA-256 checksums for the archive and archived job script. |
 
-## Tests
+## Development
+
+Run the tests from the repository root.
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-Cluster submission, collection, replay, and the AI investigator are later milestones. See the [Hoffman2 Slurm guide](https://www.hoffman2.idre.ucla.edu/Using-H2/Computing/Computing-Slurm.html) for cluster usage.
+The example workload can also run directly with Python.
+
+```bash
+python3 examples/smoke/workload.py --output .h2run/smoke-result.json
+```
+
+## Project status
+
+Snapshot creation runs locally. Slurm submission, replay from a receipt, and AI-assisted investigation of changed results are planned. [UCLA Hoffman2 Slurm guide](https://www.hoffman2.idre.ucla.edu/Using-H2/Computing/Computing-Slurm.html)
