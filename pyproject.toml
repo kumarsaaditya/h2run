@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "h2run"
+dynamic = ["version"]
+description = "Reproducible research runs on UCLA's Hoffman2 cluster"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+h2run = "h2run.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "h2run.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
