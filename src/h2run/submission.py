@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 from uuid import uuid4
 
@@ -51,7 +52,7 @@ def slurm_command(job_script: str, account: str, job_name: str) -> list[str]:
     return ["sbatch", "--parsable", f"--account={account}", f"--job-name={job_name}", f"./{job_script}"]
 
 
-def _ssh(script: str, *args: str, stdin: BinaryIO | None = None) -> subprocess.CompletedProcess[str]:
+def run_ssh(script: str, *args: str, stdin: BinaryIO | None = None) -> subprocess.CompletedProcess[str]:
     command = shlex.join(["sh", "-c", script, "h2run", *args])
     return subprocess.run(
         ["ssh", HOST, command],
@@ -62,22 +63,39 @@ def _ssh(script: str, *args: str, stdin: BinaryIO | None = None) -> subprocess.C
     )
 
 
-def _ssh_error(result: subprocess.CompletedProcess[str]) -> str:
+def ssh_error(result: subprocess.CompletedProcess[str]) -> str:
     return result.stderr.strip() or f"SSH exited with status {result.returncode}."
 
 
-def _save_record(path: Path, record: dict) -> None:
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+def run_directory(run_id: str) -> Path:
+    return Path.home() / ".h2run" / "runs" / run_id
+
+
+def read_job_id(output: str) -> tuple[str, str | None] | None:
+    acknowledgments = _JOB_ACKNOWLEDGMENT.findall(output)
+    if len(acknowledgments) == 1:
+        job_id, cluster = acknowledgments[0]
+        return job_id, cluster or None
+    return None
+
+
+def save_submission_record(path: Path, record: dict) -> None:
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(record, stream, indent=2)
+            stream.write("\n")
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def submit_job(job_script: Path, account: str) -> tuple[str, str]:
     """Submit a committed job and return its h2run and Slurm job IDs."""
     run_id = uuid4().hex
-    runs = Path.home() / ".h2run" / "runs"
-    runs.mkdir(parents=True, exist_ok=True, mode=0o700)
-    directory = runs / run_id
+    directory = run_directory(run_id)
+    directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     receipt_path = create_snapshot(job_script, directory)
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
 
@@ -92,36 +110,36 @@ def submit_job(job_script: Path, account: str) -> tuple[str, str]:
         "created_at": datetime.now(timezone.utc).isoformat(),
         "state": "staging",
     }
-    _save_record(record_path, record)
+    save_submission_record(record_path, record)
 
     try:
         with (directory / "source.tar.gz").open("rb") as source:
-            staged = _ssh(_STAGE, run_id, receipt["source_sha256"], stdin=source)
+            staged = run_ssh(_STAGE, run_id, receipt["source_sha256"], stdin=source)
         if staged.returncode:
-            raise SubmissionError(_ssh_error(staged))
+            raise SubmissionError(ssh_error(staged))
     except (OSError, SubmissionError) as error:
         record["state"] = "staging_failed"
-        _save_record(record_path, record)
+        save_submission_record(record_path, record)
         raise SubmissionError(f"Staging failed for run {run_id}. {error}") from error
 
     # Record an unresolved attempt before SSH can hand the job to Slurm.
     record["state"] = "submission_unknown"
-    _save_record(record_path, record)
+    save_submission_record(record_path, record)
     command = slurm_command(receipt["job_script"], account, job_name)
     try:
-        result = _ssh(_SUBMIT, run_id, *command)
+        result = run_ssh(_SUBMIT, run_id, *command)
     except OSError as error:
         raise SubmissionError(f"Submission outcome is unknown for run {run_id}. {error}") from error
 
-    acknowledgments = _JOB_ACKNOWLEDGMENT.findall(result.stdout)
-    if len(acknowledgments) != 1:
-        detail = _ssh_error(result) if result.returncode else "Slurm job ID acknowledgment was missing or invalid."
+    acknowledgment = read_job_id(result.stdout)
+    if acknowledgment is None:
+        detail = ssh_error(result) if result.returncode else "Slurm job ID acknowledgment was missing or invalid."
         raise SubmissionError(f"Submission outcome is unknown for run {run_id}. {detail}")
 
-    job_id, cluster = acknowledgments[0]
-    record.update(state="submitted", slurm_job_id=job_id, slurm_cluster=cluster or None)
+    job_id, cluster = acknowledgment
+    record.update(state="submitted", slurm_job_id=job_id, slurm_cluster=cluster)
     try:
-        _save_record(record_path, record)
+        save_submission_record(record_path, record)
     except OSError as error:
         raise SubmissionError(
             f"Run {run_id} was submitted as Slurm job {job_id}. The local record update failed. {error}"

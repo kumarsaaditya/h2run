@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from . import __version__
 from .snapshot import SnapshotError, create_snapshot
+from .status import job_status
 from .submission import HOST, SubmissionError, slurm_command, submit_job
 
 
@@ -47,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("--account", required=True, help="Hoffman2 Slurm account")
     submit.add_argument("--dry-run", action="store_true", help="Preview locally")
 
+    status = commands.add_parser("status", help="Look up a submitted Hoffman2 run.")
+    status.add_argument("run_id", help="Run ID printed by h2run submit")
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -55,6 +59,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "snapshot":
             print(create_snapshot(args.job_script, args.out))
+        elif args.command == "status":
+            result = job_status(args.run_id)
+            print(f"Run ID           {args.run_id}")
+            if result.job_id:
+                print(f"Slurm job ID     {result.job_id}")
+            print(f"State            {result.state}")
+            if result.detail:
+                print(result.detail)
         elif args.dry_run:
             _print_submission_plan(args.job_script, args.account)
         else:

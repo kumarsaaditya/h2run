@@ -93,10 +93,11 @@ assert sys.argv[1] == "hoffman2" and len(sys.argv) == 3
 command = sys.argv[2]
 env = {**os.environ, "HOME": os.environ["TEST_REMOTE_HOME"]}
 with (Path(env["HOME"]) / "ssh.log").open("a", encoding="utf-8") as log:
-    print("stage" if "sha256sum" in command else "submit", file=log)
+    step = "status" if "squeue" in command else "stage" if "sha256sum" in command else "submit"
+    print(step, file=log)
 if "sha256sum" in command and os.environ["TEST_MODE"] == "corrupt":
     sys.exit(subprocess.run(["sh", "-c", command], input=b"corrupt", env=env).returncode)
-if "H2RUN_JOB_ID=" in command and os.environ["TEST_MODE"] == "disconnect":
+if "submission-attempt" in command and os.environ["TEST_MODE"] == "disconnect":
     subprocess.run(["sh", "-c", command], stdout=subprocess.DEVNULL, env=env, check=True)
     sys.exit(255)
 print("Hoffman2 login banner", flush=True)
@@ -124,6 +125,23 @@ with log.open("x", encoding="utf-8") as output:
 print("12345;testcluster")
 """,
         }
+        scheduler = """
+import os
+from pathlib import Path
+import sys
+
+command = Path(sys.argv[0]).name.upper()
+assert "--local" in sys.argv and "--noheader" in sys.argv
+assert any(arg.startswith("--user=") for arg in sys.argv)
+if command == "SACCT":
+    assert "--parsable2" in sys.argv and "--allocations" in sys.argv
+    assert any(arg.startswith("--starttime=") for arg in sys.argv)
+output = os.environ.get("TEST_" + command, "")
+if output == "unavailable":
+    sys.exit(command + " unavailable")
+print(output)
+"""
+        programs["squeue"] = programs["sacct"] = scheduler
         for name, code in programs.items():
             program = binaries / name
             program.write_text("#!/usr/bin/env python3\n" + code, encoding="utf-8")
@@ -167,7 +185,7 @@ print("12345;testcluster")
         self.assertEqual(json.loads((run / "submission.json").read_text())["state"], "staging_failed")
         self.assertFalse((remote / "sbatch.json").exists())
 
-    def test_disconnect_leaves_an_unresolved_submission(self):
+    def interrupt_submission(self):
         env, local_runs, remote = self.fake_cluster(mode="disconnect")
         result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
         self.assertNotEqual(result.returncode, 0)
@@ -180,6 +198,70 @@ print("12345;testcluster")
         self.assertEqual((remote / "ssh.log").read_text().splitlines(), ["stage", "submit"])
         remote_run = remote / ".h2run" / "runs" / run.name
         self.assertEqual((remote_run / "job-id").read_text().strip(), "12345;testcluster")
+        return env, run, remote_run
+
+    def test_status_recovers_a_lost_submission_acknowledgment(self):
+        env, run, _ = self.interrupt_submission()
+        env["TEST_SQUEUE"] = f"12345|h2run-{run.name}|RUNNING"
+        result = self.run_cli("status", run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("12345", result.stdout)
+        self.assertIn("RUNNING", result.stdout)
+        record = json.loads((run / "submission.json").read_text())
+        self.assertEqual(record["state"], "submitted")
+        self.assertEqual(record["slurm_job_id"], "12345")
+
+    def test_status_reads_queue_and_accounting(self):
+        env, local_runs, _ = self.fake_cluster()
+        submit = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertEqual(submit.returncode, 0, submit.stderr)
+        run, = local_runs.iterdir()
+        name = f"h2run-{run.name}"
+        env["TEST_SQUEUE"] = f"12345|{name}|RUNNING"
+        env["TEST_SACCT"] = f"12345|{name}|PENDING|testcluster"
+        result = self.run_cli("status", run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("12345", result.stdout)
+        self.assertIn("RUNNING", result.stdout)
+
+        env["TEST_SQUEUE"] = ""
+        env["TEST_SACCT"] = f"12345|{name}|COMPLETED|testcluster"
+        result = self.run_cli("status", run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("COMPLETED", result.stdout)
+
+    def test_status_recovers_a_unique_scheduler_match(self):
+        env, run, remote_run = self.interrupt_submission()
+        (remote_run / "job-id").unlink()
+        env["TEST_SQUEUE"] = "98765|unrelated|RUNNING"
+        env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster"
+
+        result = self.run_cli("status", run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("COMPLETED", result.stdout)
+        record = json.loads((run / "submission.json").read_text())
+        self.assertEqual(record["state"], "submitted")
+        self.assertEqual(record["slurm_job_id"], "12345")
+        self.assertEqual(record["slurm_cluster"], "testcluster")
+
+    def test_status_preserves_an_unresolved_submission(self):
+        env, run, remote_run = self.interrupt_submission()
+        (remote_run / "job-id").unlink()
+        name = f"h2run-{run.name}"
+        for queue, accounting, detail in (
+            ("", "", "No matching Slurm job yet"),
+            (f"12345|{name}|RUNNING", f"99999|{name}|COMPLETED|testcluster", "Multiple matching"),
+            (f"12345|{name}|RUNNING", "unavailable", "lookup was incomplete"),
+        ):
+            with self.subTest(queue=queue, accounting=accounting):
+                env.update(TEST_SQUEUE=queue, TEST_SACCT=accounting)
+                result = self.run_cli("status", run.name, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("SUBMISSION_UNKNOWN", result.stdout)
+                self.assertIn(detail, result.stdout)
+                record = json.loads((run / "submission.json").read_text())
+                self.assertEqual(record["state"], "submission_unknown")
+                self.assertNotIn("slurm_job_id", record)
 
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")

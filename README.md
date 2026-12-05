@@ -4,7 +4,7 @@
 
 `h2run` is a command-line tool for reproducible research on UCLA's Hoffman2 high-performance compute cluster. Submit a Slurm job from your laptop, capture the source and settings behind its results, and hand a labmate a receipt they can replay after the original repository changes. If two runs produce different results, `h2run explain` suggests a controlled experiment to investigate why.
 
-> Local snapshots, submission previews, and Hoffman2 submission are available. Receipt handoff, replay, and investigation describe the target release.
+> Local snapshots, submission previews, Hoffman2 submission, and status checks are available. Receipt handoff, replay, and investigation describe the target release.
 
 ## Install
 
@@ -46,12 +46,17 @@ h2run submit examples/smoke/job.slurm --account pi_example
 
 h2run verifies the archive checksum on Hoffman2 before submitting from the staged source directory. It stores the source receipt and submission state under `~/.h2run/runs/<run-id>/` on your laptop. The same path on Hoffman2 holds the staged source and the scheduler's acknowledgment. Slurm names each job `h2run-<run-id>` so you can find it by run ID.
 
-If SSH drops during submission and h2run cannot confirm the result, the local record shows `submission_unknown`. Check Slurm for the recorded job name before starting another submission.
+## Check a run
 
-The target handoff workflow uses the h2run ID in place of `run-a`. Once the job completes, collect the result and export the receipt.
+Use the h2run ID from `submit` to see whether the job is queued, running, or finished. If SSH dropped during submission, `status` checks the remote acknowledgment, queue, and accounting records for the original job ID. When the lookup is inconclusive, the run stays `SUBMISSION_UNKNOWN` so you can check again after Slurm accounting catches up. [Slurm queue reference](https://slurm.schedmd.com/squeue.html) · [Slurm accounting reference](https://slurm.schedmd.com/sacct.html)
 
 ```bash
 h2run status run-a
+```
+
+The target handoff workflow collects the result and exports the receipt after the job completes.
+
+```bash
 h2run collect run-a
 h2run export run-a --out smoke.h2run
 ```
