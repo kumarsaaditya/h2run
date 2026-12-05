@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+    #!/usr/bin/env python3
 """Write a deterministic result to verify a scheduled Python job."""
 
 import argparse

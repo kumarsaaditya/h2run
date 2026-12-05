@@ -64,6 +64,19 @@ class SnapshotCliTests(unittest.TestCase):
             with source.extractfile("job.slurm") as job:
                 self.assertEqual(job.read(), self.script)
 
+    def test_submit_dry_run_previews_the_committed_job(self):
+        result = self.run_cli("submit", self.job, "--account", "pi_example", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.git("rev-parse", "HEAD"), result.stdout)
+        self.assertIn(hashlib.sha256(self.script).hexdigest(), result.stdout)
+        self.assertIn("sbatch --parsable --account=pi_example ./job.slurm", result.stdout)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_submit_requires_dry_run(self):
+        result = self.run_cli("submit", self.job, "--account", "pi_example")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--dry-run", result.stderr)
+
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
         result = self.run_cli("snapshot", self.job, "--out", self.output)
