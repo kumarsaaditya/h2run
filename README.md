@@ -32,6 +32,12 @@ Connect with `ssh hoffman2` and run `h2 whoami` on the cluster to find your Slur
 
 ## Submit and share a run
 
+Preview the included CPU smoke job from a clean Git checkout. The preview runs locally and prints the source commit, checksums, and Slurm command. See [Slurm's submission reference](https://slurm.schedmd.com/sbatch.html).
+
+```bash
+h2run submit examples/smoke/job.slurm --account pi_example --dry-run
+```
+
 From a clean Git checkout, submit the included CPU smoke job. Use the h2run ID printed by `submit` in place of `run-a`. Once Slurm reports that the job completed, collect the result and export its receipt.
 
 ```bash
