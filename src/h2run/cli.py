@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from . import __version__
 from .snapshot import SnapshotError, create_snapshot
+from .submission import HOST, SubmissionError, slurm_command, submit_job
 
 
 def _print_submission_plan(job_script: Path, account: str) -> None:
@@ -17,9 +18,9 @@ def _print_submission_plan(job_script: Path, account: str) -> None:
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
 
     job_path = receipt["job_script"]
-    command = ["sbatch", "--parsable", f"--account={account}", f"./{job_path}"]
+    command = slurm_command(job_path, account, "h2run-RUN_ID")
 
-    print("Hoffman2 host    hoffman2")
+    print(f"Hoffman2 host    {HOST}")
     print(f"Git commit       {receipt['git_commit']}")
     print(f"Job script       {job_path}")
     print(f"Source SHA-256   {receipt['source_sha256']}")
@@ -41,10 +42,10 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, required=True, help="New directory for the archive and receipt"
     )
 
-    submit = commands.add_parser("submit", help="Preview a Hoffman2 job submission.")
+    submit = commands.add_parser("submit", help="Submit a job to Hoffman2.")
     submit.add_argument("job_script", type=Path, help="Committed Slurm job script")
     submit.add_argument("--account", required=True, help="Hoffman2 Slurm account")
-    submit.add_argument("--dry-run", action="store_true", required=True, help="Preview locally")
+    submit.add_argument("--dry-run", action="store_true", help="Preview locally")
 
     args = parser.parse_args(argv)
     if args.command is None:
@@ -54,9 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "snapshot":
             print(create_snapshot(args.job_script, args.out))
-        else:
+        elif args.dry_run:
             _print_submission_plan(args.job_script, args.account)
-    except (SnapshotError, OSError) as error:
+        else:
+            run_id, job_id = submit_job(args.job_script, args.account)
+            print(f"Run ID           {run_id}")
+            print(f"Slurm job ID     {job_id}")
+    except (SnapshotError, SubmissionError, OSError) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1
 

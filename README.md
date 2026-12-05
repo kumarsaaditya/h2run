@@ -4,7 +4,7 @@
 
 `h2run` is a command-line tool for reproducible research on UCLA's Hoffman2 high-performance compute cluster. Submit a Slurm job from your laptop, capture the source and settings behind its results, and hand a labmate a receipt they can replay after the original repository changes. If two runs produce different results, `h2run explain` suggests a controlled experiment to investigate why.
 
-> This README describes the target release and its planned command-line interface.
+> Local snapshots, submission previews, and Hoffman2 submission are available. Receipt handoff, replay, and investigation describe the target release.
 
 ## Install
 
@@ -38,16 +38,23 @@ Preview the included CPU smoke job from a clean Git checkout. The preview runs l
 h2run submit examples/smoke/job.slurm --account pi_example --dry-run
 ```
 
-From a clean Git checkout, submit the included CPU smoke job. Use the h2run ID printed by `submit` in place of `run-a`. Once Slurm reports that the job completed, collect the result and export its receipt.
+From a clean Git checkout, submit the included CPU smoke job. `submit` prints the h2run ID and the Slurm job ID.
 
 ```bash
 h2run submit examples/smoke/job.slurm --account pi_example
+```
+
+h2run verifies the archive checksum on Hoffman2 before submitting from the staged source directory. It stores the source receipt and submission state under `~/.h2run/runs/<run-id>/` on your laptop. The same path on Hoffman2 holds the staged source and the scheduler's acknowledgment. Slurm names each job `h2run-<run-id>` so you can find it by run ID.
+
+If SSH drops during submission and h2run cannot confirm the result, the local record shows `submission_unknown`. Check Slurm for the recorded job name before starting another submission.
+
+The target handoff workflow uses the h2run ID in place of `run-a`. Once the job completes, collect the result and export the receipt.
+
+```bash
 h2run status run-a
 h2run collect run-a
 h2run export run-a --out smoke.h2run
 ```
-
-Each submission stages the committed source and job script in its own run directory. The receipt connects that snapshot with the Slurm job ID, declared inputs and resource requests, and collected results. If the SSH session drops during submission, `h2run status` checks for the original job. An ambiguous attempt remains marked `submission unknown` until it can be reconciled.
 
 ## Replay a shared receipt
 

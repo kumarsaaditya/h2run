@@ -33,11 +33,11 @@ class SnapshotCliTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True).strip()
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, env=None):
         return subprocess.run(
             [sys.executable, "-B", "-m", "h2run", *map(str, args)],
             cwd=self.repo,
-            env={**os.environ, "PYTHONPATH": str(SOURCE)},
+            env={**os.environ, "PYTHONPATH": str(SOURCE), **(env or {})},
             capture_output=True,
             text=True,
         )
@@ -65,17 +65,121 @@ class SnapshotCliTests(unittest.TestCase):
                 self.assertEqual(job.read(), self.script)
 
     def test_submit_dry_run_previews_the_committed_job(self):
-        result = self.run_cli("submit", self.job, "--account", "pi_example", "--dry-run")
+        env, local_runs, remote = self.fake_cluster()
+        result = self.run_cli("submit", self.job, "--account", "pi_example", "--dry-run", env=env)
+        self.assertFalse(local_runs.exists())
+        self.assertFalse((remote / "ssh.log").exists())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(self.git("rev-parse", "HEAD"), result.stdout)
         self.assertIn(hashlib.sha256(self.script).hexdigest(), result.stdout)
-        self.assertIn("sbatch --parsable --account=pi_example ./job.slurm", result.stdout)
+        self.assertIn("sbatch --parsable --account=pi_example --job-name=h2run-RUN_ID ./job.slurm", result.stdout)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
-    def test_submit_requires_dry_run(self):
-        result = self.run_cli("submit", self.job, "--account", "pi_example")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("--dry-run", result.stderr)
+    def fake_cluster(self, mode="normal"):
+        local_home = self.root / "laptop"
+        remote_home = self.root / "hoffman2"
+        local_home.mkdir()
+        remote_home.mkdir()
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        programs = {
+            "ssh": """
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+assert sys.argv[1] == "hoffman2" and len(sys.argv) == 3
+command = sys.argv[2]
+env = {**os.environ, "HOME": os.environ["TEST_REMOTE_HOME"]}
+with (Path(env["HOME"]) / "ssh.log").open("a", encoding="utf-8") as log:
+    print("stage" if "sha256sum" in command else "submit", file=log)
+if "sha256sum" in command and os.environ["TEST_MODE"] == "corrupt":
+    sys.exit(subprocess.run(["sh", "-c", command], input=b"corrupt", env=env).returncode)
+if "H2RUN_JOB_ID=" in command and os.environ["TEST_MODE"] == "disconnect":
+    subprocess.run(["sh", "-c", command], stdout=subprocess.DEVNULL, env=env, check=True)
+    sys.exit(255)
+print("Hoffman2 login banner", flush=True)
+sys.exit(subprocess.run(["sh", "-c", command], env=env).returncode)
+""",
+            "sha256sum": """
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+assert sys.argv[1:] == ["-c", "-"]
+digest, filename = sys.stdin.read().split()
+if sha256(Path(filename).read_bytes()).hexdigest() != digest:
+    sys.exit("checksum mismatch")
+""",
+            "sbatch": """
+import json
+import os
+from pathlib import Path
+import sys
+
+log = Path(os.environ["HOME"]) / "sbatch.json"
+with log.open("x", encoding="utf-8") as output:
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd()}, output)
+print("12345;testcluster")
+""",
+        }
+        for name, code in programs.items():
+            program = binaries / name
+            program.write_text("#!/usr/bin/env python3\n" + code, encoding="utf-8")
+            program.chmod(0o700)
+
+        env = {
+            "HOME": str(local_home),
+            "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
+            "TEST_REMOTE_HOME": str(remote_home),
+            "TEST_MODE": mode,
+        }
+        return env, local_home / ".h2run" / "runs", remote_home
+
+    def test_submit_stages_and_records_the_job_id(self):
+        env, local_runs, remote = self.fake_cluster()
+        result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, = local_runs.iterdir()
+        record = json.loads((run / "submission.json").read_text())
+        remote_run = remote / ".h2run" / "runs" / run.name
+        called = json.loads((remote / "sbatch.json").read_text())
+        self.assertIn(run.name, result.stdout)
+        self.assertIn("12345", result.stdout)
+        self.assertEqual(record["state"], "submitted")
+        self.assertEqual(record["slurm_job_id"], "12345")
+        self.assertEqual(record["slurm_cluster"], "testcluster")
+        self.assertEqual(Path(called["cwd"]), (remote_run / "source").resolve())
+        self.assertEqual(called["argv"], [
+            "--parsable", "--account=pi_example", f"--job-name=h2run-{run.name}", "./job.slurm",
+        ])
+        self.assertEqual((remote_run / "source/job.slurm").read_bytes(), self.script)
+        self.assertEqual((remote_run / "job-id").read_text().strip(), "12345;testcluster")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_corrupt_archive_stops_before_sbatch(self):
+        env, local_runs, remote = self.fake_cluster(mode="corrupt")
+        result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checksum mismatch", result.stderr)
+        run, = local_runs.iterdir()
+        self.assertEqual(json.loads((run / "submission.json").read_text())["state"], "staging_failed")
+        self.assertFalse((remote / "sbatch.json").exists())
+
+    def test_disconnect_leaves_an_unresolved_submission(self):
+        env, local_runs, remote = self.fake_cluster(mode="disconnect")
+        result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        run, = local_runs.iterdir()
+        self.assertIn(run.name, result.stderr)
+        self.assertIn("unknown", result.stderr)
+        record = json.loads((run / "submission.json").read_text())
+        self.assertEqual(record["state"], "submission_unknown")
+        self.assertNotIn("slurm_job_id", record)
+        self.assertEqual((remote / "ssh.log").read_text().splitlines(), ["stage", "submit"])
+        remote_run = remote / ".h2run" / "runs" / run.name
+        self.assertEqual((remote_run / "job-id").read_text().strip(), "12345;testcluster")
 
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
