@@ -2,7 +2,7 @@
 
 **A receipt for every research run.**
 
-`h2run` is a command-line tool for reproducible research on UCLA's Hoffman2 cluster. Submit a Slurm job from your laptop, capture the source and settings behind its results, and hand a labmate a receipt they can replay after the original repository changes. If two runs produce different results, `h2run explain` suggests a controlled experiment to investigate why.
+`h2run` is a command-line tool for reproducible research on UCLA's Hoffman2 high-performance compute cluster. Submit a Slurm job from your laptop, capture the source and settings behind its results, and hand a labmate a receipt they can replay after the original repository changes. If two runs produce different results, `h2run explain` suggests a controlled experiment to investigate why.
 
 > This README describes the target release and its planned command-line interface.
 
