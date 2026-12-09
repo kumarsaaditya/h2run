@@ -6,7 +6,7 @@
 
 Give this project a ⭐ if its interesting and to support development! :)
 
-> Local snapshots, submission previews, Hoffman2 submission, and status checks are available. Receipt handoff, replay, and investigation describe the target release.
+> Local snapshots, submission previews, Hoffman2 submission, status checks, and output collection are available. Receipt handoff, replay, and investigation describe the target release.
 
 ## Install
 
@@ -56,10 +56,21 @@ Use the h2run ID from `submit` to see whether the job is queued, running, or fin
 h2run status run-a
 ```
 
-The target handoff workflow collects the result and exports the receipt after the job completes.
+## Collect job outputs
+
+After Slurm reports a finished state, collect the files you want to keep. Replace `run-a` and `12345` with the h2run and Slurm IDs from `submit`.
 
 ```bash
-h2run collect run-a
+h2run collect run-a --output results/smoke.json --output slurm-12345.out
+```
+
+Without `--output`, h2run retrieves Slurm's default `slurm-<job-id>.out` log. For regular files, use a separate `--output` for each file, with paths relative to the staged source directory. [Slurm output options](https://slurm.schedmd.com/sbatch.html)
+
+`collect` prints the path to `collection.json`. The receipt records the Slurm state and exit code when available, plus the size and SHA-256 checksum of every downloaded file. The files are stored in the receipt's sibling `files/` directory. Each successful collection has its own directory beneath `~/.h2run/runs/<run-id>/collections/`.
+
+The target handoff workflow exports the run as a shareable receipt.
+
+```bash
 h2run export run-a --out smoke.h2run
 ```
 

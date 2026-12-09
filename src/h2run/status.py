@@ -42,7 +42,7 @@ if [ -n "$known_id" ]; then
     set -- "--jobs=$known_id"
 fi
 if rows=$(TZ=UTC sacct --local --noheader --parsable2 --allocations --user="$owner" \
-    --starttime="$start" --format='JobID,JobName%80,State%40,Cluster' "$@"); then
+    --starttime="$start" --format='JobID,JobName%80,State%40,Cluster,ExitCode' "$@"); then
     printf 'H2RUN_OK_ACCT\n'
     printf '%s\n' "$rows" | sed 's/^/H2RUN_ACCT|/'
 fi
@@ -54,6 +54,14 @@ class JobStatus:
     job_id: str | None
     state: str
     detail: str = ""
+    exit_code: str | None = None
+
+
+@dataclass(frozen=True)
+class SchedulerJob:
+    state: str
+    cluster: str | None
+    exit_code: str | None
 
 
 def _load_record(path: Path, run_id: str) -> dict:
@@ -75,17 +83,19 @@ def _load_record(path: Path, run_id: str) -> dict:
     return record
 
 
-def _jobs(lines: list[str], prefix: str, job_name: str) -> dict[str, tuple[str, str | None]]:
+def _jobs(lines: list[str], prefix: str, job_name: str) -> dict[str, SchedulerJob]:
     jobs = {}
     for line in lines:
         if not line.startswith(prefix):
             continue
         fields = [field.strip() for field in line.removeprefix(prefix).split("|")]
-        if len(fields) not in (3, 4):
+        if len(fields) not in (3, 4, 5):
             continue
-        job_id, name, state, *clusters = fields
+        job_id, name, state = fields[:3]
         if name == job_name and re.fullmatch(r"[0-9]+", job_id) and state:
-            jobs[job_id] = (state, clusters[0] if clusters and clusters[0] else None)
+            cluster = (fields[3] or None) if len(fields) >= 4 else None
+            exit_code = fields[4] if len(fields) == 5 and re.fullmatch(r"[0-9]+:[0-9]+", fields[4]) else None
+            jobs[job_id] = SchedulerJob(state, cluster, exit_code)
     return jobs
 
 
@@ -133,7 +143,7 @@ def job_status(run_id: str) -> JobStatus:
                 detail = "Multiple matching Slurm jobs." if matches else "No matching Slurm job yet."
                 return JobStatus(None, "SUBMISSION_UNKNOWN", detail)
             job_id = next(iter(matches))
-            cluster = accounting.get(job_id, ("", None))[1]
+            cluster = accounting[job_id].cluster if job_id in accounting else None
 
         current = _load_record(path, run_id)
         if current["state"] == "submission_unknown":
@@ -142,8 +152,10 @@ def job_status(run_id: str) -> JobStatus:
         else:
             job_id = current.get("slurm_job_id") or job_id
 
-    job = queue.get(job_id) or accounting.get(job_id)
+    recorded = accounting.get(job_id)
+    job = queue.get(job_id) or recorded
     if job:
-        return JobStatus(job_id, job[0])
+        exit_code = recorded.exit_code if recorded and recorded.state == job.state else None
+        return JobStatus(job_id, job.state, exit_code=exit_code)
     detail = "Slurm has no status for this job yet." if complete else "Scheduler lookup was incomplete."
     return JobStatus(job_id, "UNKNOWN", detail)

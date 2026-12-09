@@ -52,10 +52,13 @@ def slurm_command(job_script: str, account: str, job_name: str) -> list[str]:
     return ["sbatch", "--parsable", f"--account={account}", f"--job-name={job_name}", f"./{job_script}"]
 
 
+def ssh_command(script: str, *args: str) -> list[str]:
+    return ["ssh", HOST, shlex.join(["sh", "-c", script, "h2run", *args])]
+
+
 def run_ssh(script: str, *args: str, stdin: BinaryIO | None = None) -> subprocess.CompletedProcess[str]:
-    command = shlex.join(["sh", "-c", script, "h2run", *args])
     return subprocess.run(
-        ["ssh", HOST, command],
+        ssh_command(script, *args),
         stdin=subprocess.DEVNULL if stdin is None else stdin,
         capture_output=True,
         text=True,

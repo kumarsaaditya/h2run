@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import __version__
+from .collection import collect_outputs
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
 from .submission import HOST, SubmissionError, slurm_command, submit_job
@@ -51,6 +52,13 @@ def main(argv: list[str] | None = None) -> int:
     status = commands.add_parser("status", help="Look up a submitted Hoffman2 run.")
     status.add_argument("run_id", help="Run ID printed by h2run submit")
 
+    collect = commands.add_parser("collect", help="Download outputs from a finished run.")
+    collect.add_argument("run_id", help="Run ID printed by h2run submit")
+    collect.add_argument(
+        "--output", action="append", default=[], metavar="PATH",
+        help="File relative to the staged run. Repeat to collect several files.",
+    )
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -65,8 +73,12 @@ def main(argv: list[str] | None = None) -> int:
             if result.job_id:
                 print(f"Slurm job ID     {result.job_id}")
             print(f"State            {result.state}")
+            if result.exit_code is not None:
+                print(f"Exit code        {result.exit_code}")
             if result.detail:
                 print(result.detail)
+        elif args.command == "collect":
+            print(collect_outputs(args.run_id, args.output))
         elif args.dry_run:
             _print_submission_plan(args.job_script, args.account)
         else:

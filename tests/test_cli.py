@@ -94,9 +94,12 @@ command = sys.argv[2]
 env = {**os.environ, "HOME": os.environ["TEST_REMOTE_HOME"]}
 with (Path(env["HOME"]) / "ssh.log").open("a", encoding="utf-8") as log:
     step = "status" if "squeue" in command else "stage" if "sha256sum" in command else "submit"
-    print(step, file=log)
+    print("collect" if "H2RUN_OUTPUTS_V1" in command else step, file=log)
 if "sha256sum" in command and os.environ["TEST_MODE"] == "corrupt":
     sys.exit(subprocess.run(["sh", "-c", command], input=b"corrupt", env=env).returncode)
+if "H2RUN_OUTPUTS_V1" in command and os.environ["TEST_MODE"] == "drop-collection":
+    sys.stdout.buffer.write(b"\\nH2RUN_OUTPUTS_V1\\npartial")
+    sys.exit(255)
 if "submission-attempt" in command and os.environ["TEST_MODE"] == "disconnect":
     subprocess.run(["sh", "-c", command], stdout=subprocess.DEVNULL, env=env, check=True)
     sys.exit(255)
@@ -262,6 +265,92 @@ print(output)
                 record = json.loads((run / "submission.json").read_text())
                 self.assertEqual(record["state"], "submission_unknown")
                 self.assertNotIn("slurm_job_id", record)
+
+    def test_collect_copies_selected_outputs_and_records_checksums(self):
+        env, run, source = self.completed_run()
+        expected = {"results/smoke data.json": b'{"score": 1}\n', "slurm-12345.out": b"\x00\xff output\r\n"}
+        for name, data in expected.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+        result = self.run_cli(
+            "collect", run.name, "--output", "results/smoke data.json",
+            "--output", "slurm-12345.out", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = Path(result.stdout.strip())
+        receipt = json.loads(manifest.read_text())
+        self.assertEqual(receipt["run_id"], run.name)
+        self.assertEqual(receipt["state"], "COMPLETED")
+        self.assertEqual(receipt["exit_code"], "0:0")
+        for artifact in receipt["artifacts"]:
+            name = artifact["path"]
+            data = expected[name]
+            self.assertEqual((manifest.parent / "files" / name).read_bytes(), data)
+            self.assertEqual(artifact["size_bytes"], len(data))
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(len(receipt["artifacts"]), len(expected))
+
+        result = self.run_cli("collect", run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        default = Path(result.stdout.strip())
+        self.assertNotEqual(default, manifest)
+        self.assertEqual(json.loads(default.read_text())["artifacts"][0]["path"], "slurm-12345.out")
+
+    def test_collect_waits_for_a_finished_job(self):
+        env, run, source = self.completed_run()
+        env["TEST_SQUEUE"] = f"12345|h2run-{run.name}|RUNNING"
+        result = self.run_cli("collect", run.name, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RUNNING", result.stderr)
+        self.assertEqual(
+            (source.parents[3] / "ssh.log").read_text().splitlines(), ["stage", "submit", "status"],
+        )
+        self.assertFalse((run / "collections").exists())
+
+    def test_collect_keeps_missing_and_escaping_paths_out_of_receipts(self):
+        env, run, source = self.completed_run()
+        outside = source.parent / "private.txt"
+        outside.write_text("private")
+        (source / "link").symlink_to(outside)
+        (source / "valid").write_text("valid")
+        for path in ("missing", "link", "../private.txt"):
+            with self.subTest(path=path):
+                result = self.run_cli("collect", run.name, "--output", "valid", "--output", path, env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(path, result.stderr)
+                self.assertEqual(list((run / "collections").iterdir()), [])
+
+        (source / "missing").write_text("ready")
+        result = self.run_cli("collect", run.name, "--output", "valid", "--output", "missing", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list((run / "collections").iterdir())), 1)
+
+    def test_collect_can_retry_after_an_interrupted_transfer(self):
+        env, run, source = self.completed_run()
+        (source / "slurm-12345.out").write_bytes(b"complete output\n")
+        env["TEST_MODE"] = "drop-collection"
+
+        failed = self.run_cli("collect", run.name, env=env)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("255", failed.stderr)
+        self.assertEqual(list((run / "collections").iterdir()), [])
+
+        env["TEST_MODE"] = "normal"
+        result = self.run_cli("collect", run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = Path(result.stdout.strip())
+        self.assertEqual((manifest.parent / "files/slurm-12345.out").read_bytes(), b"complete output\n")
+
+    def completed_run(self):
+        env, local_runs, remote = self.fake_cluster()
+        submit = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertEqual(submit.returncode, 0, submit.stderr)
+        run, = local_runs.iterdir()
+        env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
+        source = remote / ".h2run" / "runs" / run.name / "source"
+        return env, run, source
 
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
