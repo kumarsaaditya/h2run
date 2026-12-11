@@ -120,6 +120,20 @@ During a dry run, h2run verifies the source and job script checksums, then print
 
 Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2. For the smoke job, collect `results/smoke.json` from each run and compare the computation checksum.
 
+### Test one parameter change
+
+An investigation plan that recommends inspecting parameter changes can drive a controlled replay. Pass the after run ID or its bundle, and preview the change before submitting.
+
+```bash
+h2run explain run-a run-b --out experiment.json
+h2run replay run-b --account pi_example --plan experiment.json --dry-run
+h2run replay run-b --account pi_example --plan experiment.json
+```
+
+When a plan cites several changed parameters, add `--parameter NAME` to choose one. To use a shared plan without the earlier run saved locally, pass its bundle with `--before ./earlier.h2run`.
+
+h2run checks both receipts against the saved comparison. It restores the selected parameter to its earlier value or removes it if it was absent, using the after run's archived source and other recorded parameters. The new receipt records the applied change and links to the after run.
+
 ## Compare two runs
 
 Use local run IDs, exported bundles, or one of each.
@@ -157,7 +171,7 @@ h2run explain run-a run-b --model MODEL_ID --send --out experiment.json
 
 The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter changes, it shows whether a value was present on each side. Parameter names and values stay local. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
 
-h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. The investigator proposes next checks. Applying a proposed change during replay is a target release milestone.
+h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. Plans that cite a parameter change can be used for controlled replay.
 
 ## What a receipt contains
 

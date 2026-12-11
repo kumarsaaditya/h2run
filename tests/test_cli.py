@@ -676,6 +676,78 @@ print(output)
         self.assertEqual(output.read_bytes(), saved)
         self.assertEqual(ssh_log.read_text(), original_calls)
 
+    def test_controlled_replay_reverses_one_parameter_from_shared_receipts(self):
+        env, before, before_source = self.completed_run("--param", "SEED=42", "--param", "SPLIT=v1", "--param", "FIXED=keep")
+        (before_source / "score.json").write_text('{"score":1}\n')
+        result = self.run_cli("collect", before.name, "--output", "score.json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        earlier_bundle = self.export_for_replay(env, before)
+
+        second_remote = self.root / "second-remote"
+        second_remote.mkdir()
+        env["TEST_REMOTE_HOME"] = str(second_remote)
+        result = self.run_cli(
+            "submit", self.job, "--account", "pi_example", "--param", "SEED=43",
+            "--param", "SPLIT=v2", "--param", "FIXED=keep", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after, = set(before.parent.iterdir()) - {before}
+        env["TEST_SACCT"] = f"12345|h2run-{after.name}|COMPLETED|testcluster|0:0"
+        after_source = second_remote / ".h2run/runs" / after.name / "source"
+        (after_source / "score.json").write_text('{"score":2}\n')
+        result = self.run_cli("collect", after.name, "--output", "score.json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        later_bundle = self.root / "later.h2run"
+        result = self.run_cli("export", after.name, "--out", later_bundle, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        plan = self.root / "experiment.json"
+        result = self.run_cli("explain", before.name, after.name, "--out", plan, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = second_remote / "ssh.log"
+        original_calls = calls.read_text()
+        args = ("replay", after.name, "--account", "pi_example", "--plan", plan)
+        ambiguous = self.run_cli(*args, "--dry-run", env=env)
+        self.assertNotEqual(ambiguous.returncode, 0)
+        self.assertIn("Choose one cited parameter", ambiguous.stderr)
+        unsupported = self.run_cli(*args, "--parameter", "FIXED", env=env)
+        self.assertNotEqual(unsupported.returncode, 0)
+        self.assertIn("does not cite a change", unsupported.stderr)
+        preview = self.run_cli(*args, "--parameter", "SEED", "--dry-run", env=env)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn('Parameter change SEED "43" -> "42"', preview.stdout)
+        self.assertEqual(calls.read_text(), original_calls)
+        self.assertEqual(set(before.parent.iterdir()), {before, after})
+
+        # A shared plan can be used by a recipient with neither run stored locally.
+        laptop = self.root / "recipient-laptop"
+        remote = self.root / "recipient-cluster"
+        laptop.mkdir()
+        remote.mkdir()
+        env.update(HOME=str(laptop), TEST_REMOTE_HOME=str(remote))
+        result = self.run_cli(
+            "replay", later_bundle, "--account", "pi_recipient", "--plan", plan,
+            "--before", earlier_bundle, "--parameter", "SEED", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, = (laptop / ".h2run/runs").iterdir()
+        record = json.loads((run / "submission.json").read_text())
+        expected = {"FIXED": "keep", "SEED": "42", "SPLIT": "v2"}
+        self.assertEqual(record["parameters"], expected)
+        self.assertEqual(record["parent_run_id"], after.name)
+        change = {"name": "SEED", "before": "43", "after": "42", "reference_run_id": before.name}
+        self.assertEqual(record["parameter_change"], change)
+        self.assertEqual((run / "source.tar.gz").read_bytes(), (after / "source.tar.gz").read_bytes())
+        staged = remote / ".h2run/runs" / run.name / "parameters.json"
+        self.assertEqual(json.loads(staged.read_text()), expected)
+        self.assertEqual((remote / "ssh.log").read_text().splitlines(), ["stage", "submit"])
+
+        exported = self.root / "controlled.h2run"
+        result = self.run_cli("export", run.name, "--out", exported, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with ZipFile(exported) as bundle:
+            self.assertEqual(json.loads(bundle.read("receipt.json"))["parameter_change"], change)
+
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
         result = self.run_cli("snapshot", self.job, "--out", self.output)

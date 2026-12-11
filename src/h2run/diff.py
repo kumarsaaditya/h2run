@@ -1,18 +1,20 @@
 """Compare the recorded evidence for two runs without contacting Hoffman2."""
 
+from hashlib import sha256
+import json
 from pathlib import Path
-import re
 from zipfile import BadZipFile, ZipFile
 
 from .bundle import BundleError, collection_receipt, load_run_receipt, read_bundle_receipt
+from .submission import is_run_id
 
 
 _SOURCE_FIELDS = ("git_commit", "job_script", "job_script_sha256", "source_sha256")
 _SUBMISSION_STATES = ("staging", "staging_failed", "submission_unknown", "submitted")
 
 
-def _read_run(reference: str) -> dict:
-    if re.fullmatch(r"[0-9a-f]{32}", reference):
+def read_run_receipt(reference: str) -> dict:
+    if is_run_id(reference):
         return load_run_receipt(reference)
     try:
         with ZipFile(Path(reference)) as bundle:
@@ -49,10 +51,17 @@ def _artifacts(collection: dict) -> dict[str, dict]:
     return artifacts
 
 
+def _configuration_sha256(receipt: dict) -> str:
+    configuration = {field: receipt[field] for field in (*_SOURCE_FIELDS, "parameters")}
+    return sha256(json.dumps(configuration, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def compare_runs(before_reference: str, after_reference: str) -> dict:
     """Return a deterministic comparison of two saved runs or bundle receipts."""
-    before = _read_run(before_reference)
-    after = _read_run(after_reference)
+    return compare_receipts(read_run_receipt(before_reference), read_run_receipt(after_reference))
+
+
+def compare_receipts(before: dict, after: dict) -> dict:
     before_collection = _collection(before)
     after_collection = _collection(after)
     changes = []
@@ -82,10 +91,12 @@ def compare_runs(before_reference: str, after_reference: str) -> dict:
         "schema_version": 1,
         "before": {
             "run_id": before["run_id"],
+            "configuration_sha256": _configuration_sha256(before),
             "collection_id": before_collection["collection_id"] if before_collection else None,
         },
         "after": {
             "run_id": after["run_id"],
+            "configuration_sha256": _configuration_sha256(after),
             "collection_id": after_collection["collection_id"] if after_collection else None,
         },
         "changes": changes,

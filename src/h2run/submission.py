@@ -76,8 +76,12 @@ def run_directory(run_id: str) -> Path:
     return Path.home() / ".h2run" / "runs" / run_id
 
 
+def is_run_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
 def load_submission_record(run_id: str) -> dict:
-    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+    if not is_run_id(run_id):
         raise SubmissionError("Use the 32-character run ID printed by h2run submit.")
 
     path = run_directory(run_id) / "submission.json"
@@ -137,7 +141,7 @@ def submit_job(
 
 def submit_snapshot(
     directory: Path, account: str, *, parent_run_id: str | None = None,
-    parameters: dict[str, str] | None = None,
+    parameters: dict[str, str] | None = None, parameter_change: dict | None = None,
 ) -> tuple[str, str]:
     """Stage a prepared snapshot and submit its job."""
     parameters = validate_parameters(parameters) if parameters is not None else {}
@@ -158,6 +162,8 @@ def submit_snapshot(
     }
     if parent_run_id is not None:
         record["parent_run_id"] = parent_run_id
+    if parameter_change is not None:
+        record["parameter_change"] = parameter_change
     save_submission_record(record_path, record)
 
     try:

@@ -11,7 +11,7 @@ from zlib import error as CompressionError
 
 from .parameters import validate_parameters
 from .snapshot import script_sha256, stream_sha256
-from .submission import load_submission_record, run_directory
+from .submission import is_run_id, load_submission_record, run_directory
 
 
 class BundleError(Exception):
@@ -176,6 +176,22 @@ def load_run_receipt(run_id: str) -> dict:
         if not _matches(parent, r"[a-f0-9]{32}"):
             raise BundleError("The saved parent run ID is invalid.")
         receipt["parent_run_id"] = parent
+
+    change = submission.get("parameter_change")
+    if change is not None:
+        if (
+            not isinstance(change, dict)
+            or not is_run_id(change.get("reference_run_id"))
+            or not _matches(change.get("name"), r"[A-Za-z_][A-Za-z0-9_.-]*")
+            or not {"before", "after"} <= change.keys()
+            or any(change[key] is not None and not isinstance(change[key], str) for key in ("before", "after"))
+            or change["before"] == change["after"]
+            or change["after"] != receipt["parameters"].get(change["name"])
+        ):
+            raise BundleError("The saved replay parameter change is invalid.")
+        receipt["parameter_change"] = {
+            key: change[key] for key in ("name", "before", "after", "reference_run_id")
+        }
 
     return receipt
 

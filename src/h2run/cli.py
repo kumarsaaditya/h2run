@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .bundle import BundleError, export_run
 from .collection import collect_outputs
+from .controlled import ReplayPlan
 from .diff import compare_runs
 from .explain import investigation_output_path, plan_investigation, save_investigation
 from .model import ModelError, ask_openai, model_request, validate_recommendation
@@ -113,10 +114,13 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("run_id", help="Run ID printed by h2run submit")
     export.add_argument("--out", type=Path, required=True, help="New bundle file")
 
-    replay = commands.add_parser("replay", help="Replay a verified run bundle on Hoffman2.")
-    replay.add_argument("bundle", type=Path, help="Exported .h2run bundle")
+    replay = commands.add_parser("replay", help="Replay a saved run on Hoffman2.")
+    replay.add_argument("run", help="Saved run ID or exported .h2run bundle")
     replay.add_argument("--account", required=True, help="Recipient's Hoffman2 Slurm account")
     replay.add_argument("--dry-run", action="store_true", help="Verify and preview locally")
+    replay.add_argument("--plan", type=Path, help="Saved investigation plan for a one-parameter replay")
+    replay.add_argument("--before", help="Earlier run ID or .h2run bundle for the plan")
+    replay.add_argument("--parameter", help="Choose a cited parameter when several changes are available")
 
     diff = commands.add_parser("diff", help="Compare two saved runs or bundle receipts offline.")
     diff.add_argument("before", help="Earlier run ID or .h2run file")
@@ -132,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
     explain.add_argument("--send", action="store_true", help="Send the previewed request to OpenAI")
 
     args = parser.parse_args(argv)
+    if args.command == "replay" and args.plan is None and (args.before is not None or args.parameter is not None):
+        replay.error("--before and --parameter require --plan")
     if args.command == "explain":
         if args.send and args.model is None:
             explain.error("--send requires --model")
@@ -178,13 +184,19 @@ def main(argv: list[str] | None = None) -> int:
             if output is not None:
                 print(f"Plan  {output}")
         elif args.command == "replay":
+            plan = ReplayPlan(args.plan, args.before, args.parameter) if args.plan is not None else None
             if args.dry_run:
                 with TemporaryDirectory(prefix="h2run-replay-") as directory:
-                    parent_id, receipt, parameters = prepare_replay(args.bundle, Path(directory) / "snapshot")
-                print(f"Parent run ID    {parent_id}")
-                _print_snapshot_plan(receipt, args.account, parameters)
+                    prepared = prepare_replay(args.run, Path(directory) / "snapshot", plan=plan)
+                print(f"Parent run ID    {prepared.parent_run_id}")
+                if prepared.parameter_change is not None:
+                    change = prepared.parameter_change
+                    before = json.dumps(change["before"])
+                    after = json.dumps(change["after"])
+                    print(f"Parameter change {change['name']} {before} -> {after}")
+                _print_snapshot_plan(prepared.receipt, args.account, prepared.parameters)
             else:
-                _print_ids(*replay_job(args.bundle, args.account))
+                _print_ids(*replay_job(args.run, args.account, plan=plan))
         else:
             parameters = parse_parameters(args.param)
             if args.dry_run:

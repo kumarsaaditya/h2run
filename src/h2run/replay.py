@@ -1,6 +1,7 @@
 """Verify and replay an exported run on Hoffman2."""
 
 from collections import deque
+from dataclasses import dataclass
 import json
 from pathlib import Path, PurePosixPath
 import shutil
@@ -9,9 +10,10 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
-from .bundle import BundleError, read_bundle_receipt, source_receipt
+from .bundle import BundleError, load_run_receipt, read_bundle_receipt, source_receipt
+from .controlled import ReplayPlan, apply_replay_plan
 from .snapshot import stream_sha256
-from .submission import allocate_run_directory, submit_snapshot
+from .submission import allocate_run_directory, is_run_id, run_directory, submit_snapshot
 
 
 def _check_link(name: str, links: dict[str, str]) -> None:
@@ -85,35 +87,61 @@ def _verify_source(archive: Path, receipt: dict) -> None:
         raise BundleError("The bundled source archive could not be read.") from error
 
 
-def prepare_replay(
-    bundle_path: Path, destination: Path,
-) -> tuple[str, dict, dict[str, str]]:
-    """Verify a bundle and prepare a local copy of its original snapshot."""
-    try:
-        with ZipFile(bundle_path) as bundle:
-            data = read_bundle_receipt(bundle)
-            parent_id = data["run_id"]
-            receipt = source_receipt(data)
+@dataclass(frozen=True)
+class PreparedReplay:
+    parent_run_id: str
+    receipt: dict
+    parameters: dict[str, str]
+    parameter_change: dict | None
 
-            destination.mkdir(mode=0o700)
-            archive = destination / "source.tar.gz"
+
+def _copy_snapshot(reference: str, archive: Path) -> dict:
+    if is_run_id(reference):
+        receipt = load_run_receipt(reference)
+        shutil.copyfile(run_directory(reference) / "source.tar.gz", archive)
+        return receipt
+
+    try:
+        with ZipFile(reference) as bundle:
+            receipt = read_bundle_receipt(bundle)
             with bundle.open("source.tar.gz") as source, archive.open("xb") as output:
                 shutil.copyfileobj(source, output, length=1024 * 1024)
     except (BadZipFile, ValueError, RuntimeError, CompressionError) as error:
         raise BundleError("The run bundle could not be read.") from error
+    return receipt
 
+
+def prepare_replay(
+    reference: str, destination: Path, *, plan: ReplayPlan | None = None,
+) -> PreparedReplay:
+    """Prepare a verified copy of the archived snapshot and choose its parameters."""
+    destination.mkdir(mode=0o700)
+    archive = destination / "source.tar.gz"
+    run = _copy_snapshot(reference, archive)
+    receipt = source_receipt(run)
     _verify_source(archive, receipt)
+
+    parameters = run["parameters"]
+    change = None
+    if plan is not None:
+        parameters, change = apply_replay_plan(plan, run)
+
     (destination / "receipt.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8",
     )
-    return parent_id, receipt, data["parameters"]
+    return PreparedReplay(run["run_id"], receipt, parameters, change)
 
 
-def replay_job(bundle_path: Path, account: str) -> tuple[str, str]:
+def replay_job(
+    reference: str, account: str, *, plan: ReplayPlan | None = None,
+) -> tuple[str, str]:
     """Submit a verified source snapshot under the recipient's account."""
     directory = allocate_run_directory()
     with TemporaryDirectory(prefix=".h2run-replay-", dir=directory.parent) as temporary:
         staged = Path(temporary) / "snapshot"
-        parent_id, _, parameters = prepare_replay(bundle_path, staged)
+        prepared = prepare_replay(reference, staged, plan=plan)
         staged.rename(directory)
-    return submit_snapshot(directory, account, parent_run_id=parent_id, parameters=parameters)
+    return submit_snapshot(
+        directory, account, parent_run_id=prepared.parent_run_id,
+        parameters=prepared.parameters, parameter_change=prepared.parameter_change,
+    )
