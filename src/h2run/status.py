@@ -2,12 +2,11 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-import json
-from pathlib import Path
 import re
 
 from .submission import (
     SubmissionError,
+    load_submission_record,
     read_job_id,
     run_directory,
     run_ssh,
@@ -64,25 +63,6 @@ class SchedulerJob:
     exit_code: str | None
 
 
-def _load_record(path: Path, run_id: str) -> dict:
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as error:
-        raise SubmissionError(f"Unknown run ID {run_id}.") from error
-    except ValueError as error:
-        raise SubmissionError(f"Invalid submission record for run {run_id}.") from error
-
-    if (
-        not isinstance(record, dict)
-        or record.get("schema_version") != 1
-        or record.get("run_id") != run_id
-        or record.get("slurm_job_name") != f"h2run-{run_id}"
-        or record.get("state") not in ("staging", "staging_failed", "submission_unknown", "submitted")
-    ):
-        raise SubmissionError(f"Invalid submission record for run {run_id}.")
-    return record
-
-
 def _jobs(lines: list[str], prefix: str, job_name: str) -> dict[str, SchedulerJob]:
     jobs = {}
     for line in lines:
@@ -101,11 +81,8 @@ def _jobs(lines: list[str], prefix: str, job_name: str) -> dict[str, SchedulerJo
 
 def job_status(run_id: str) -> JobStatus:
     """Return the scheduler status for a locally recorded run."""
-    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
-        raise SubmissionError("Use the 32-character run ID printed by h2run submit.")
-
+    record = load_submission_record(run_id)
     path = run_directory(run_id) / "submission.json"
-    record = _load_record(path, run_id)
     state = record["state"]
     if state in ("staging", "staging_failed"):
         return JobStatus(None, state.upper())
@@ -145,7 +122,7 @@ def job_status(run_id: str) -> JobStatus:
             job_id = next(iter(matches))
             cluster = accounting[job_id].cluster if job_id in accounting else None
 
-        current = _load_record(path, run_id)
+        current = load_submission_record(run_id)
         if current["state"] == "submission_unknown":
             current.update(state="submitted", slurm_job_id=job_id, slurm_cluster=cluster)
             save_submission_record(path, current)

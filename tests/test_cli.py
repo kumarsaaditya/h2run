@@ -7,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -351,6 +352,76 @@ print(output)
         env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
         source = remote / ".h2run" / "runs" / run.name / "source"
         return env, run, source
+
+    def test_export_includes_the_snapshot_and_latest_collection(self):
+        env, run, source = self.completed_run()
+        for name, content in (("first.log", b"first output"), ("result.json", b"latest private bytes")):
+            (source / name).write_bytes(content)
+            result = self.run_cli("collect", run.name, "--output", name, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        latest = json.loads(Path(result.stdout.strip()).read_text())
+        latest["artifacts"][0]["private_path"] = str(source)
+        Path(result.stdout.strip()).write_text(json.dumps(latest))
+
+        ssh_log = source.parents[3] / "ssh.log"
+        calls = ssh_log.read_text()
+        output = self.root / "smoke.h2run"
+        result = self.run_cli("export", run.name, "--out", output, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(ssh_log.read_text(), calls)
+        with ZipFile(output) as bundle:
+            self.assertEqual(set(bundle.namelist()), {"receipt.json", "source.tar.gz"})
+            receipt = json.loads(bundle.read("receipt.json"))
+            self.assertEqual(bundle.read("source.tar.gz"), (run / "source.tar.gz").read_bytes())
+        self.assertEqual(receipt["schema_version"], 1)
+        self.assertEqual(receipt["run_id"], run.name)
+        self.assertEqual(receipt["job_script"], "job.slurm")
+        self.assertEqual(receipt["submission"]["slurm_job_id"], "12345")
+        self.assertNotIn("account", receipt["submission"])
+        self.assertNotIn("host", receipt["submission"])
+        self.assertEqual(receipt["collection"]["collection_id"], latest["collection_id"])
+        self.assertEqual(receipt["collection"]["artifacts"], [{
+            "path": "result.json",
+            "size_bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }])
+
+    def test_export_without_collection_preserves_an_existing_bundle(self):
+        env, run, _ = self.completed_run()
+        output = self.root / "smoke.h2run"
+        result = self.run_cli("export", run.name, "--out", output, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with ZipFile(output) as bundle:
+            self.assertIsNone(json.loads(bundle.read("receipt.json"))["collection"])
+        original = output.read_bytes()
+
+        result = self.run_cli("export", run.name, "--out", output, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already exists", result.stderr)
+        self.assertEqual(output.read_bytes(), original)
+
+    def test_export_rejects_mismatched_digests_without_publishing_a_bundle(self):
+        env, run, _ = self.completed_run()
+        archive = run / "source.tar.gz"
+        original = archive.read_bytes()
+        output = self.root / "smoke.h2run"
+
+        archive.write_bytes(b"changed archive")
+        result = self.run_cli("export", run.name, "--out", output, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("source archive failed SHA-256", result.stderr)
+        self.assertFalse(output.exists())
+
+        archive.write_bytes(original)
+        receipt = run / "receipt.json"
+        data = json.loads(receipt.read_text())
+        data["job_script_sha256"] = "0" * 64
+        receipt.write_text(json.dumps(data))
+        result = self.run_cli("export", run.name, "--out", output, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("job script failed SHA-256", result.stderr)
+        self.assertFalse(output.exists())
+        self.assertEqual(list(self.root.glob(".h2run-export-*")), [])
 
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")

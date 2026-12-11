@@ -6,7 +6,7 @@
 
 Give this project a ⭐ if its interesting and to support development! :)
 
-> Local snapshots, submission previews, Hoffman2 submission, status checks, and output collection are available. Receipt handoff, replay, and investigation describe the target release.
+> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, and receipt export are available. Replay and investigation describe the target release.
 
 ## Install
 
@@ -68,11 +68,22 @@ Without `--output`, h2run retrieves Slurm's default `slurm-<job-id>.out` log. Fo
 
 `collect` prints the path to `collection.json`. The receipt records the Slurm state and exit code when available, plus the size and SHA-256 checksum of every downloaded file. The files are stored in the receipt's sibling `files/` directory. Each successful collection has its own directory beneath `~/.h2run/runs/<run-id>/collections/`.
 
-The target handoff workflow exports the run as a shareable receipt.
+## Export a shareable receipt
+
+Create a `.h2run` bundle from a locally saved run.
 
 ```bash
 h2run export run-a --out smoke.h2run
 ```
+
+Export works offline and verifies the saved source archive and job script checksums before writing the bundle. The bundle is a ZIP with two entries:
+
+| Entry | Contents |
+| --- | --- |
+| `receipt.json` | Git revision, job script path, SHA-256 hashes, Slurm job identity, and artifact metadata from the most recent collection when one exists. |
+| `source.tar.gz` | The saved source snapshot used for submission. |
+
+Output files, raw logs, local path mappings, and the original Slurm account stay with the local run. The bundle records the selected output hashes so a labmate can compare them with a replay.
 
 ## Replay a shared receipt
 

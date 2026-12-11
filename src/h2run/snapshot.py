@@ -28,23 +28,25 @@ def _git(directory: Path, *args: str) -> bytes:
         raise SnapshotError(detail or f"git {args[0]} failed.") from error
 
 
-def _sha256(source: BinaryIO) -> str:
+def stream_sha256(source: BinaryIO) -> str:
     digest = hashlib.sha256()
     for chunk in iter(lambda: source.read(1024 * 1024), b""):
         digest.update(chunk)
     return digest.hexdigest()
 
 
-def _script_sha256(archive: Path, script: str) -> str:
+def script_sha256(archive: BinaryIO, script: str) -> str:
     try:
-        with tarfile.open(archive, "r:gz") as contents:
+        with tarfile.open(fileobj=archive, mode="r:gz") as contents:
             member = contents.getmember(script)
             if not member.isfile():
                 raise SnapshotError(f"Job script must be a regular file: {script}")
             with contents.extractfile(member) as job_script:
-                return _sha256(job_script)
+                return stream_sha256(job_script)
     except KeyError as error:
         raise SnapshotError(f"Job script is missing from the source archive: {script}") from error
+    except (tarfile.TarError, EOFError) as error:
+        raise SnapshotError("The source archive could not be read.") from error
 
 
 def create_snapshot(job_script: Path, output: Path) -> Path:
@@ -80,13 +82,15 @@ def create_snapshot(job_script: Path, output: Path) -> Path:
         _git(root, "archive", "--format=tar.gz", f"--output={archive}", commit)
 
         with archive.open("rb") as content:
-            source_sha256 = _sha256(content)
+            source_sha256 = stream_sha256(content)
+            content.seek(0)
+            job_script_sha256 = script_sha256(content, script)
         receipt = {
             "schema_version": 1,
             "git_commit": commit,
             "job_script": script,
             "source_sha256": source_sha256,
-            "job_script_sha256": _script_sha256(archive, script),
+            "job_script_sha256": job_script_sha256,
         }
         receipt_file = staged / "receipt.json"
         receipt_file.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

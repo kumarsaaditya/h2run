@@ -74,6 +74,29 @@ def run_directory(run_id: str) -> Path:
     return Path.home() / ".h2run" / "runs" / run_id
 
 
+def load_submission_record(run_id: str) -> dict:
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise SubmissionError("Use the 32-character run ID printed by h2run submit.")
+
+    path = run_directory(run_id) / "submission.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise SubmissionError(f"Unknown run ID {run_id}.") from error
+    except ValueError as error:
+        raise SubmissionError(f"Invalid submission record for run {run_id}.") from error
+
+    if (
+        not isinstance(record, dict)
+        or record.get("schema_version") != 1
+        or record.get("run_id") != run_id
+        or record.get("slurm_job_name") != f"h2run-{run_id}"
+        or record.get("state") not in ("staging", "staging_failed", "submission_unknown", "submitted")
+    ):
+        raise SubmissionError(f"Invalid submission record for run {run_id}.")
+    return record
+
+
 def read_job_id(output: str) -> tuple[str, str | None] | None:
     acknowledgments = _JOB_ACKNOWLEDGMENT.findall(output)
     if len(acknowledgments) == 1:
