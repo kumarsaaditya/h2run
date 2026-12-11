@@ -63,6 +63,10 @@ def compare_runs(before_reference: str, after_reference: str) -> dict:
 
     for field in _SOURCE_FIELDS:
         compare(f"/source/{field}", before[field], after[field])
+    before_parameters = before["parameters"]
+    after_parameters = after["parameters"]
+    for name in sorted(before_parameters.keys() | after_parameters.keys()):
+        compare(f"/parameters/{name}", before_parameters.get(name), after_parameters.get(name))
     compare("/submission/state", _submission_state(before), _submission_state(after))
 
     if before_collection is not None and after_collection is not None:

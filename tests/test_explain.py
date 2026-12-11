@@ -37,6 +37,19 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(plan["recommendation"]["run_id"], report["after"]["run_id"])
         self.assertEqual(plan["evidence"][0]["pointer"], "/comparison/changes/0")
 
+    def test_investigation_isolates_a_recorded_parameter_change(self):
+        report = self.report(
+            ("/parameters/SEED", "42", "43"),
+            ("/collection/exit_code", "0:0", "1:0"),
+        )
+        plan = plan_investigation(report)
+        self.assertEqual(plan["recommendation"]["kind"], "inspect_parameter_changes")
+        self.assertEqual(plan["recommendation"]["run_id"], report["after"]["run_id"])
+        self.assertEqual(
+            {item["pointer"] for item in plan["evidence"]},
+            {"/comparison/changes/0", "/comparison/changes/1"},
+        )
+
     def test_investigation_treats_unrecorded_values_as_evidence_gaps(self):
         cases = [
             (self.report(before=None), "collect_missing_results", "/comparison/before/collection_id"),

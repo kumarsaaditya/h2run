@@ -13,21 +13,22 @@ from .collection import collect_outputs
 from .diff import compare_runs
 from .explain import investigation_output_path, plan_investigation, save_investigation
 from .model import ModelError, ask_openai, model_request, validate_recommendation
+from .parameters import ParameterError, parse_parameters
 from .replay import prepare_replay, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
 from .submission import HOST, SubmissionError, slurm_command, submit_job
 
 
-def _print_submission_plan(job_script: Path, account: str) -> None:
+def _print_submission_plan(job_script: Path, account: str, parameters: dict[str, str]) -> None:
     with TemporaryDirectory(prefix="h2run-plan-") as directory:
         receipt_path = create_snapshot(job_script, Path(directory) / "snapshot")
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
 
-    _print_snapshot_plan(receipt, account)
+    _print_snapshot_plan(receipt, account, parameters)
 
 
-def _print_snapshot_plan(receipt: dict, account: str) -> None:
+def _print_snapshot_plan(receipt: dict, account: str, parameters: dict[str, str]) -> None:
     job_path = receipt["job_script"]
     command = slurm_command(job_path, account, "h2run-RUN_ID")
 
@@ -36,6 +37,8 @@ def _print_snapshot_plan(receipt: dict, account: str) -> None:
     print(f"Job script       {job_path}")
     print(f"Source SHA-256   {receipt['source_sha256']}")
     print(f"Script SHA-256   {receipt['job_script_sha256']}")
+    if parameters:
+        print(f"Parameters       {json.dumps(parameters, sort_keys=True)}")
     print(f"Slurm command    {shlex.join(command)}")
 
 
@@ -91,6 +94,10 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("job_script", type=Path, help="Committed Slurm job script")
     submit.add_argument("--account", required=True, help="Hoffman2 Slurm account")
     submit.add_argument("--dry-run", action="store_true", help="Preview locally")
+    submit.add_argument(
+        "--param", action="append", default=[], metavar="NAME=VALUE",
+        help="Record a named setting. Repeat to supply several settings.",
+    )
 
     status = commands.add_parser("status", help="Look up a submitted Hoffman2 run.")
     status.add_argument("run_id", help="Run ID printed by h2run submit")
@@ -173,16 +180,18 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "replay":
             if args.dry_run:
                 with TemporaryDirectory(prefix="h2run-replay-") as directory:
-                    parent_id, receipt = prepare_replay(args.bundle, Path(directory) / "snapshot")
+                    parent_id, receipt, parameters = prepare_replay(args.bundle, Path(directory) / "snapshot")
                 print(f"Parent run ID    {parent_id}")
-                _print_snapshot_plan(receipt, args.account)
+                _print_snapshot_plan(receipt, args.account, parameters)
             else:
                 _print_ids(*replay_job(args.bundle, args.account))
-        elif args.dry_run:
-            _print_submission_plan(args.job_script, args.account)
         else:
-            _print_ids(*submit_job(args.job_script, args.account))
-    except (BundleError, ModelError, SnapshotError, SubmissionError, OSError) as error:
+            parameters = parse_parameters(args.param)
+            if args.dry_run:
+                _print_submission_plan(args.job_script, args.account, parameters)
+            else:
+                _print_ids(*submit_job(args.job_script, args.account, parameters=parameters))
+    except (BundleError, ModelError, ParameterError, SnapshotError, SubmissionError, OSError) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1
 

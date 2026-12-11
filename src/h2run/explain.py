@@ -22,6 +22,7 @@ def repeat_run(run_id: str) -> dict:
 def plan_investigation(report: dict) -> dict:
     """Build a deterministic investigation from a versioned comparison."""
     source = []
+    parameters = []
     results = []
     gaps = []
     for index, change in enumerate(report["changes"]):
@@ -29,6 +30,8 @@ def plan_investigation(report: dict) -> dict:
         reference = {"pointer": f"/comparison/changes/{index}", "field": path}
         if path.startswith("/source/"):
             source.append(reference)
+        elif path.startswith("/parameters/"):
+            parameters.append(reference)
         elif path.startswith("/collection/"):
             if change["before"] is None or change["after"] is None:
                 gaps.append(reference)
@@ -58,9 +61,20 @@ def plan_investigation(report: dict) -> dict:
                 "Test that change while holding the inputs and runtime fixed."
             ),
         }
-        evidence = source + results
+        evidence = source + results + parameters
+    elif results and parameters:
+        finding = "Experiment parameters and at least one comparable outcome changed with the same recorded source."
+        recommendation = {
+            "kind": "inspect_parameter_changes",
+            "run_id": after_run,
+            "description": (
+                "Replay the after run with one parameter restored to its earlier setting. "
+                "Keep the other parameters and runtime fixed and collect the same outputs."
+            ),
+        }
+        evidence = results[:1] + parameters + results[1:]
     elif results:
-        finding = "At least one comparable outcome changed with the same recorded source."
+        finding = "At least one comparable outcome changed with the same recorded source and parameters."
         recommendation = repeat_run(after_run)
         evidence = results
     elif gaps:
@@ -75,7 +89,7 @@ def plan_investigation(report: dict) -> dict:
     else:
         finding = "The comparable recorded outcomes show no changes."
         recommendation = None
-        evidence = source
+        evidence = source + parameters
 
     return {
         "schema_version": 1,

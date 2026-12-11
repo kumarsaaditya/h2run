@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 from uuid import uuid4
 
+from .parameters import validate_parameters
 from .snapshot import create_snapshot
 
 
@@ -24,6 +25,7 @@ mkdir "$run_dir"
 cd "$run_dir"
 cat > source.tar.gz
 printf '%s  source.tar.gz\n' "$2" | sha256sum -c -
+printf '%s\n' "$3" > parameters.json
 mkdir source
 tar -xzf source.tar.gz -C source
 """
@@ -94,6 +96,7 @@ def load_submission_record(run_id: str) -> dict:
         or record.get("state") not in ("staging", "staging_failed", "submission_unknown", "submitted")
     ):
         raise SubmissionError(f"Invalid submission record for run {run_id}.")
+    record["parameters"] = validate_parameters(record.get("parameters", {}))
     return record
 
 
@@ -123,17 +126,21 @@ def allocate_run_directory() -> Path:
     return directory
 
 
-def submit_job(job_script: Path, account: str) -> tuple[str, str]:
+def submit_job(
+    job_script: Path, account: str, *, parameters: dict[str, str] | None = None,
+) -> tuple[str, str]:
     """Submit a committed job and return its h2run and Slurm job IDs."""
     directory = allocate_run_directory()
     create_snapshot(job_script, directory)
-    return submit_snapshot(directory, account)
+    return submit_snapshot(directory, account, parameters=parameters)
 
 
 def submit_snapshot(
     directory: Path, account: str, *, parent_run_id: str | None = None,
+    parameters: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Stage a prepared snapshot and submit its job."""
+    parameters = validate_parameters(parameters) if parameters is not None else {}
     run_id = directory.name
     receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
 
@@ -147,6 +154,7 @@ def submit_snapshot(
         "slurm_job_name": job_name,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "state": "staging",
+        "parameters": parameters,
     }
     if parent_run_id is not None:
         record["parent_run_id"] = parent_run_id
@@ -154,7 +162,10 @@ def submit_snapshot(
 
     try:
         with (directory / "source.tar.gz").open("rb") as source:
-            staged = run_ssh(_STAGE, run_id, receipt["source_sha256"], stdin=source)
+            staged = run_ssh(
+                _STAGE, run_id, receipt["source_sha256"],
+                json.dumps(parameters, sort_keys=True), stdin=source,
+            )
         if staged.returncode:
             raise SubmissionError(ssh_error(staged))
     except (OSError, SubmissionError) as error:

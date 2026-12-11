@@ -68,7 +68,10 @@ class SnapshotCliTests(unittest.TestCase):
 
     def test_submit_dry_run_previews_the_committed_job(self):
         env, local_runs, remote = self.fake_cluster()
-        result = self.run_cli("submit", self.job, "--account", "pi_example", "--dry-run", env=env)
+        result = self.run_cli(
+            "submit", self.job, "--account", "pi_example", "--param", "SEED=42", "--dry-run", env=env,
+        )
+        self.assertIn('"SEED": "42"', result.stdout)
         self.assertFalse(local_runs.exists())
         self.assertFalse((remote / "ssh.log").exists())
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -180,6 +183,21 @@ print(output)
         self.assertEqual((remote_run / "source/job.slurm").read_bytes(), self.script)
         self.assertEqual((remote_run / "job-id").read_text().strip(), "12345;testcluster")
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_submit_validates_parameter_declarations_before_ssh(self):
+        env, local_runs, remote = self.fake_cluster()
+        cases = [
+            (("--param", "SEED"), "NAME=VALUE"),
+            (("--param", "bad key=7"), "NAME=VALUE"),
+            (("--param", "SEED=7", "--param", "SEED=8"), "more than once"),
+        ]
+        for options, message in cases:
+            with self.subTest(options=options):
+                result = self.run_cli("submit", self.job, "--account", "pi_example", *options, env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(local_runs.exists())
+                self.assertFalse((remote / "ssh.log").exists())
 
     def test_corrupt_archive_stops_before_sbatch(self):
         env, local_runs, remote = self.fake_cluster(mode="corrupt")
@@ -345,9 +363,9 @@ print(output)
         manifest = Path(result.stdout.strip())
         self.assertEqual((manifest.parent / "files/slurm-12345.out").read_bytes(), b"complete output\n")
 
-    def completed_run(self):
+    def completed_run(self, *options):
         env, local_runs, remote = self.fake_cluster()
-        submit = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        submit = self.run_cli("submit", self.job, "--account", "pi_example", *options, env=env)
         self.assertEqual(submit.returncode, 0, submit.stderr)
         run, = local_runs.iterdir()
         env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
@@ -389,11 +407,25 @@ print(output)
 
     def test_export_without_collection_preserves_an_existing_bundle(self):
         env, run, _ = self.completed_run()
+        submission = run / "submission.json"
+        legacy = json.loads(submission.read_text())
+        del legacy["parameters"]
+        submission.write_text(json.dumps(legacy))
         output = self.root / "smoke.h2run"
         result = self.run_cli("export", run.name, "--out", output, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         with ZipFile(output) as bundle:
-            self.assertIsNone(json.loads(bundle.read("receipt.json"))["collection"])
+            receipt = json.loads(bundle.read("receipt.json"))
+            archive = bundle.read("source.tar.gz")
+        self.assertIsNone(receipt["collection"])
+        self.assertEqual(receipt.pop("parameters"), {})
+        old_bundle = self.root / "legacy.h2run"
+        with ZipFile(old_bundle, "x") as bundle:
+            bundle.writestr("receipt.json", json.dumps(receipt))
+            bundle.writestr("source.tar.gz", archive)
+        preview = self.run_cli("replay", old_bundle, "--account", "pi_example", "--dry-run", env=env)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertNotIn("Parameters", preview.stdout)
         original = output.read_bytes()
 
         result = self.run_cli("export", run.name, "--out", output, env=env)
@@ -433,7 +465,9 @@ print(output)
             "-c", "user.name=h2run test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "Add in-tree link",
         )
-        env, sender, _ = self.completed_run()
+        label = "O'Reilly = München"
+        parameters = {"SEED": "42", "LABEL": label}
+        env, sender, _ = self.completed_run("--param", "SEED=42", "--param", f"LABEL={label}")
         bundle = self.export_for_replay(env, sender)
         self.job.write_bytes(b"changed after export")
 
@@ -447,6 +481,7 @@ print(output)
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertIn(sender.name, preview.stdout)
         self.assertIn("--account=pi_recipient", preview.stdout)
+        self.assertIn('"SEED": "42"', preview.stdout)
         self.assertFalse((laptop / ".h2run").exists())
         self.assertFalse((remote / "ssh.log").exists())
 
@@ -458,10 +493,12 @@ print(output)
         record = json.loads((run / "submission.json").read_text())
         self.assertEqual(record["parent_run_id"], sender.name)
         self.assertEqual(record["account"], "pi_recipient")
+        self.assertEqual(record["parameters"], parameters)
         self.assertEqual(record["slurm_job_id"], "12345")
         self.assertEqual((run / "source.tar.gz").read_bytes(), (sender / "source.tar.gz").read_bytes())
         remote_source = remote / ".h2run/runs" / run.name / "source"
         self.assertEqual((remote_source / "job.slurm").read_bytes(), self.script)
+        self.assertEqual(json.loads((remote_source.parent / "parameters.json").read_text()), parameters)
         self.assertEqual((remote_source / "config/job-link").read_bytes(), self.script)
         called = json.loads((remote / "sbatch.json").read_text())
         self.assertIn("--account=pi_recipient", called["argv"])
@@ -472,6 +509,7 @@ print(output)
         with ZipFile(exported) as result_bundle:
             receipt = json.loads(result_bundle.read("receipt.json"))
         self.assertEqual(receipt["parent_run_id"], sender.name)
+        self.assertEqual(receipt["parameters"], parameters)
 
     def test_replay_rejects_modified_or_escaping_source_before_ssh(self):
         env, run, source = self.completed_run()
@@ -524,7 +562,7 @@ print(output)
         return bundle
 
     def test_diff_compares_saved_runs_and_shared_receipts_offline(self):
-        env, before, source = self.completed_run()
+        env, before, source = self.completed_run("--param", "SEED=42")
         exported = self.root / "before.h2run"
 
         def collect_files(run, staged, files):
@@ -553,7 +591,7 @@ print(output)
         remote = self.root / "after-cluster"
         remote.mkdir()
         env["TEST_REMOTE_HOME"] = str(remote)
-        result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        result = self.run_cli("submit", self.job, "--account", "pi_example", "--param", "SEED=43", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         after, = set(before.parent.iterdir()) - {before}
         env["TEST_SACCT"] = f"12345|h2run-{after.name}|FAILED|testcluster|1:0"
@@ -577,6 +615,9 @@ print(output)
         changes = {item["path"]: item for item in report["changes"]}
         self.assertIn("/source/git_commit", changes)
         self.assertIn("/source/job_script_sha256", changes)
+        self.assertEqual(changes["/parameters/SEED"], {
+            "path": "/parameters/SEED", "before": "42", "after": "43",
+        })
         self.assertEqual(changes["/collection/state"]["after"], "FAILED")
         self.assertEqual(changes["/collection/exit_code"]["before"], "0:0")
         self.assertEqual(changes["/collection/exit_code"]["after"], "1:0")

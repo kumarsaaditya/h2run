@@ -85,7 +85,9 @@ def _verify_source(archive: Path, receipt: dict) -> None:
         raise BundleError("The bundled source archive could not be read.") from error
 
 
-def prepare_replay(bundle_path: Path, destination: Path) -> tuple[str, dict]:
+def prepare_replay(
+    bundle_path: Path, destination: Path,
+) -> tuple[str, dict, dict[str, str]]:
     """Verify a bundle and prepare a local copy of its original snapshot."""
     try:
         with ZipFile(bundle_path) as bundle:
@@ -104,7 +106,7 @@ def prepare_replay(bundle_path: Path, destination: Path) -> tuple[str, dict]:
     (destination / "receipt.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8",
     )
-    return parent_id, receipt
+    return parent_id, receipt, data["parameters"]
 
 
 def replay_job(bundle_path: Path, account: str) -> tuple[str, str]:
@@ -112,6 +114,6 @@ def replay_job(bundle_path: Path, account: str) -> tuple[str, str]:
     directory = allocate_run_directory()
     with TemporaryDirectory(prefix=".h2run-replay-", dir=directory.parent) as temporary:
         staged = Path(temporary) / "snapshot"
-        parent_id, _ = prepare_replay(bundle_path, staged)
+        parent_id, _, parameters = prepare_replay(bundle_path, staged)
         staged.rename(directory)
-    return submit_snapshot(directory, account, parent_run_id=parent_id)
+    return submit_snapshot(directory, account, parent_run_id=parent_id, parameters=parameters)

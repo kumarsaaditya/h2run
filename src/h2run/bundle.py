@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+from .parameters import validate_parameters
 from .snapshot import script_sha256, stream_sha256
 from .submission import load_submission_record, run_directory
 
@@ -133,6 +134,7 @@ def read_bundle_receipt(bundle: ZipFile) -> dict:
     if not _matches(data.get("run_id"), r"[0-9a-f]{32}"):
         raise BundleError("The bundle receipt has an invalid run ID.")
     source_receipt(data)
+    data["parameters"] = validate_parameters(data.get("parameters", {}))
     return data
 
 
@@ -165,6 +167,7 @@ def load_run_receipt(run_id: str) -> dict:
             "slurm_job_id": job_id,
             "slurm_cluster": cluster,
         },
+        "parameters": submission["parameters"],
         "collection": _latest_collection(directory, submission),
     }
 

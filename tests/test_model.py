@@ -25,6 +25,7 @@ class HostedInvestigationTests(unittest.TestCase):
                     "before": {"sha256": "private-output-a", "size_bytes": 4},
                     "after": {"sha256": "private-output-b", "size_bytes": 8},
                 },
+                {"path": "/parameters/private-key", "before": "private-value-a", "after": "private-value-b"},
             ],
         }
         self.plan = plan_investigation(self.comparison)
@@ -60,6 +61,10 @@ class HostedInvestigationTests(unittest.TestCase):
         self.assertEqual(evidence[1], {
             "pointer": "/comparison/changes/1", "field": "/collection/artifacts",
             "before": 4, "after": 8, "sha256_changed": True,
+        })
+        self.assertEqual(evidence[2], {
+            "pointer": "/comparison/changes/2", "field": "/parameters",
+            "before_present": True, "after_present": True,
         })
 
     def test_cli_sends_once_and_saves_the_validated_recommendation(self):

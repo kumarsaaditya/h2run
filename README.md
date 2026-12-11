@@ -48,6 +48,28 @@ h2run submit examples/smoke/job.slurm --account pi_example
 
 h2run verifies the archive checksum on Hoffman2 before submitting from the staged source directory. It stores the source receipt and submission state under `~/.h2run/runs/<run-id>/` on your laptop. The same path on Hoffman2 holds the staged source and the scheduler's acknowledgment. Slurm names each job `h2run-<run-id>` so you can find it by run ID.
 
+### Record experiment parameters
+
+Use a separate `--param NAME=VALUE` for each setting.
+
+```bash
+h2run submit examples/smoke/job.slurm --account pi_example --param SEED=42 --param TRAIN_SPLIT=v1
+```
+
+h2run writes the settings as strings in `parameters.json`, beside the staged source directory on Hoffman2. Read that file from your batch job to use the settings in your workload. For example, a Python entry point can load the seed like this.
+
+```python
+import json
+import os
+from pathlib import Path
+
+path = Path(os.environ["SLURM_SUBMIT_DIR"]).parent / "parameters.json"
+settings = json.loads(path.read_text())
+seed = int(settings.get("SEED", "42"))
+```
+
+Use parameters for shareable configuration values. They appear in local receipts and exported bundles. Use your existing credential mechanism for secrets.
+
 ## Check a run
 
 Use the h2run ID from `submit` to see whether the job is queued, running, or finished. If SSH dropped during submission, `status` checks the remote acknowledgment, queue, and accounting records for the original job ID. When the lookup is inconclusive, the run stays `SUBMISSION_UNKNOWN` so you can check again after Slurm accounting catches up. [Slurm queue reference](https://slurm.schedmd.com/squeue.html) · [Slurm accounting reference](https://slurm.schedmd.com/sacct.html)
@@ -94,7 +116,7 @@ h2run replay ./smoke.h2run --account pi_labmate --dry-run
 h2run replay ./smoke.h2run --account pi_labmate
 ```
 
-During a dry run, h2run verifies the source and job script checksums, then prints the original run ID, Git revision, and Slurm command. Replay uses the archived source from the bundle and assigns a fresh run ID linked to the original. It can run from any directory.
+During a dry run, h2run verifies the source and job script checksums, then prints the original run ID, Git revision, and Slurm command. Replay uses the archived source and recorded parameters from the bundle and assigns a fresh run ID linked to the original. It can run from any directory.
 
 Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2. For the smoke job, collect `results/smoke.json` from each run and compare the computation checksum.
 
@@ -107,7 +129,7 @@ h2run diff run-a run-b
 h2run diff ./smoke.h2run run-b --json
 ```
 
-The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
+The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
 
 `--json` emits a versioned report with before and after run IDs, collection IDs when available, and an ordered list of changed field paths and values.
 
@@ -120,7 +142,7 @@ h2run explain run-a run-b
 h2run explain ./smoke.h2run run-b --out experiment.json
 ```
 
-By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and a comparable outcome changed, it suggests repeating the later run with the same inputs and runtime.
+By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and recorded parameters changed alongside an outcome, it suggests restoring one earlier parameter. If the source and parameters match and a comparable outcome changed, it suggests repeating the later run with the same inputs and runtime.
 
 `--out` saves a versioned investigation plan with the complete comparison and evidence pointers.
 
@@ -133,7 +155,7 @@ h2run explain run-a run-b --model MODEL_ID
 h2run explain run-a run-b --model MODEL_ID --send --out experiment.json
 ```
 
-The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
+The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter changes, it shows whether a value was present on each side. Parameter names and values stay local. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
 
 h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. The investigator proposes next checks. Applying a proposed change during replay is a target release milestone.
 
@@ -143,7 +165,7 @@ h2run checks that the selected follow-up is eligible and cites the required evid
 | --- | --- |
 | Run identity | Receipt schema version, h2run and Slurm job IDs, timestamps, and parent run ID for a replay. |
 | Source and job script | Git commit, source archive checksum, job script path and checksum, and declared arguments. |
-| Inputs and settings | Input names and checksums or dataset versions, configuration values, and random seed when declared. |
+| Inputs and settings | Named parameters such as dataset version labels and random seeds, when supplied. |
 | Resources and runtime | Requested CPU, memory, wall time, and accelerators, plus the dependency lock and observed runtime versions when available. |
 | Results | Job state, exit status, named metrics, and checksums for declared outputs. |
 
