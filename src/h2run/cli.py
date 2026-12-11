@@ -8,8 +8,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import __version__
-from .bundle import ExportError, export_run
+from .bundle import BundleError, export_run
 from .collection import collect_outputs
+from .replay import prepare_replay, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
 from .submission import HOST, SubmissionError, slurm_command, submit_job
@@ -20,6 +21,10 @@ def _print_submission_plan(job_script: Path, account: str) -> None:
         receipt_path = create_snapshot(job_script, Path(directory) / "snapshot")
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
 
+    _print_snapshot_plan(receipt, account)
+
+
+def _print_snapshot_plan(receipt: dict, account: str) -> None:
     job_path = receipt["job_script"]
     command = slurm_command(job_path, account, "h2run-RUN_ID")
 
@@ -29,6 +34,11 @@ def _print_submission_plan(job_script: Path, account: str) -> None:
     print(f"Source SHA-256   {receipt['source_sha256']}")
     print(f"Script SHA-256   {receipt['job_script_sha256']}")
     print(f"Slurm command    {shlex.join(command)}")
+
+
+def _print_ids(run_id: str, job_id: str) -> None:
+    print(f"Run ID           {run_id}")
+    print(f"Slurm job ID     {job_id}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -64,6 +74,11 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("run_id", help="Run ID printed by h2run submit")
     export.add_argument("--out", type=Path, required=True, help="New bundle file")
 
+    replay = commands.add_parser("replay", help="Replay a verified run bundle on Hoffman2.")
+    replay.add_argument("bundle", type=Path, help="Exported .h2run bundle")
+    replay.add_argument("--account", required=True, help="Recipient's Hoffman2 Slurm account")
+    replay.add_argument("--dry-run", action="store_true", help="Verify and preview locally")
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -86,13 +101,19 @@ def main(argv: list[str] | None = None) -> int:
             print(collect_outputs(args.run_id, args.output))
         elif args.command == "export":
             print(export_run(args.run_id, args.out))
+        elif args.command == "replay":
+            if args.dry_run:
+                with TemporaryDirectory(prefix="h2run-replay-") as directory:
+                    parent_id, receipt = prepare_replay(args.bundle, Path(directory) / "snapshot")
+                print(f"Parent run ID    {parent_id}")
+                _print_snapshot_plan(receipt, args.account)
+            else:
+                _print_ids(*replay_job(args.bundle, args.account))
         elif args.dry_run:
             _print_submission_plan(args.job_script, args.account)
         else:
-            run_id, job_id = submit_job(args.job_script, args.account)
-            print(f"Run ID           {run_id}")
-            print(f"Slurm job ID     {job_id}")
-    except (ExportError, SnapshotError, SubmissionError, OSError) as error:
+            _print_ids(*submit_job(args.job_script, args.account))
+    except (BundleError, SnapshotError, SubmissionError, OSError) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1
 

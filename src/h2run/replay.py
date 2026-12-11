@@ -1,0 +1,124 @@
+"""Verify and replay an exported run on Hoffman2."""
+
+from collections import deque
+import json
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import tarfile
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
+from zlib import error as CompressionError
+
+from .bundle import BundleError, source_receipt
+from .snapshot import stream_sha256
+from .submission import allocate_run_directory, submit_snapshot
+
+
+def _check_link(name: str, links: dict[str, str]) -> None:
+    resolved = list(PurePosixPath(name).parent.parts)
+    pending = deque(PurePosixPath(links[name]).parts)
+    traversed = 1
+    while pending:
+        part = pending.popleft()
+        if part == "..":
+            if not resolved:
+                raise BundleError(f"Source archive link escapes its directory: {name!r}")
+            resolved.pop()
+            continue
+
+        target = links.get("/".join([*resolved, part]))
+        if target is None:
+            resolved.append(part)
+            continue
+
+        # Linux limits a path lookup to 40 symbolic link traversals.
+        traversed += 1
+        if traversed > 40:
+            raise BundleError(f"Source archive link cannot be resolved: {name!r}")
+        pending.extendleft(reversed(PurePosixPath(target).parts))
+
+
+def _verify_source(archive: Path, receipt: dict) -> None:
+    with archive.open("rb") as stream:
+        if stream_sha256(stream) != receipt["source_sha256"]:
+            raise BundleError("The bundled source archive failed SHA-256 verification.")
+
+    try:
+        with tarfile.open(archive, mode="r:gz") as contents:
+            members = {}
+            links = {}
+            for member in contents:
+                name = member.name
+                path = PurePosixPath(name)
+                if (
+                    not path.parts or path.is_absolute() or ".." in path.parts
+                    or path.as_posix() != name or "\x00" in name or name in members
+                    or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE)
+                    or (member.mode & 0o7000)
+                    or member.pax_headers.keys() - {"comment", "path", "linkpath", "hdrcharset", "mtime"}
+                ):
+                    raise BundleError(f"Unsafe entry in the source archive: {name!r}")
+                members[name] = member
+                if member.issym():
+                    target = member.linkname
+                    if not target or PurePosixPath(target).is_absolute() or "\x00" in target:
+                        raise BundleError(f"Unsafe link in the source archive: {name!r}")
+                    links[name] = target
+
+            if contents.pax_headers.get("comment") != receipt["git_commit"]:
+                raise BundleError("The source archive Git revision differs from the receipt.")
+            for name in members:
+                for parent in PurePosixPath(name).parents:
+                    ancestor = members.get(parent.as_posix())
+                    if ancestor is not None and not ancestor.isdir():
+                        raise BundleError(f"Source archive entry has a non-directory parent: {name!r}")
+            for name in links:
+                _check_link(name, links)
+
+            script = members.get(receipt["job_script"])
+            if script is None or not script.isfile():
+                raise BundleError("The receipt job script must be a regular file in the source archive.")
+            with contents.extractfile(script) as source:
+                if stream_sha256(source) != receipt["job_script_sha256"]:
+                    raise BundleError("The bundled job script failed SHA-256 verification.")
+    except (tarfile.TarError, EOFError, CompressionError) as error:
+        raise BundleError("The bundled source archive could not be read.") from error
+
+
+def prepare_replay(bundle_path: Path, destination: Path) -> tuple[str, dict]:
+    """Verify a bundle and prepare a local copy of its original snapshot."""
+    try:
+        with ZipFile(bundle_path) as bundle:
+            if sorted(bundle.namelist()) != ["receipt.json", "source.tar.gz"]:
+                raise BundleError("Expected one receipt.json and one source.tar.gz in the bundle.")
+            data = json.loads(bundle.read("receipt.json"))
+            if not isinstance(data, dict):
+                raise BundleError("The bundle receipt must be a JSON object.")
+            parent_id = data.get("run_id")
+            if not isinstance(parent_id, str) or not re.fullmatch(r"[0-9a-f]{32}", parent_id):
+                raise BundleError("The bundle receipt has an invalid run ID.")
+            receipt = source_receipt(data)
+
+            destination.mkdir(mode=0o700)
+            archive = destination / "source.tar.gz"
+            with bundle.open("source.tar.gz") as source, archive.open("xb") as output:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+    except (BadZipFile, ValueError, RuntimeError, CompressionError) as error:
+        raise BundleError("The run bundle could not be read.") from error
+
+    _verify_source(archive, receipt)
+    (destination / "receipt.json").write_text(
+        json.dumps(receipt, indent=2) + "\n", encoding="utf-8",
+    )
+    return parent_id, receipt
+
+
+def replay_job(bundle_path: Path, account: str) -> tuple[str, str]:
+    """Submit a verified source snapshot under the recipient's account."""
+    directory = allocate_run_directory()
+    with TemporaryDirectory(prefix=".h2run-replay-", dir=directory.parent) as temporary:
+        staged = Path(temporary) / "snapshot"
+        parent_id, _ = prepare_replay(bundle_path, staged)
+        staged.rename(directory)
+    return submit_snapshot(directory, account, parent_run_id=parent_id)

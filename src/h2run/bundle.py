@@ -12,17 +12,17 @@ from .snapshot import script_sha256, stream_sha256
 from .submission import load_submission_record, run_directory
 
 
-class ExportError(Exception):
-    """A saved run could not be exported."""
+class BundleError(Exception):
+    """A run bundle or receipt is invalid."""
 
 
 def _read_receipt(path: Path) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError) as error:
-        raise ExportError(f"Could not read receipt {path}.") from error
+        raise BundleError(f"Could not read receipt {path}.") from error
     if not isinstance(value, dict) or value.get("schema_version") != 1:
-        raise ExportError(f"Unsupported receipt in {path}.")
+        raise BundleError(f"Unsupported receipt in {path}.")
     return value
 
 
@@ -46,7 +46,7 @@ def _timestamp(value: object) -> datetime:
         else:
             if parsed.tzinfo is not None:
                 return parsed
-    raise ExportError("A saved receipt has an invalid timestamp.")
+    raise BundleError("A saved receipt has an invalid timestamp.")
 
 
 def _latest_collection(directory: Path, submission: dict) -> dict | None:
@@ -60,7 +60,7 @@ def _latest_collection(directory: Path, submission: dict) -> dict | None:
             or receipt.get("slurm_job_id") != submission.get("slurm_job_id")
             or receipt.get("collection_id") != path.parent.name
         ):
-            raise ExportError(f"Collection receipt does not match the saved run: {path}")
+            raise BundleError(f"Collection receipt does not match the saved run: {path}")
         if latest_time is None or collected_at > latest_time:
             latest = receipt
             latest_time = collected_at
@@ -77,7 +77,7 @@ def _latest_collection(directory: Path, submission: dict) -> dict | None:
         or not _matches(state, r"[A-Z_]+(?: by [0-9]+)?")
         or (exit_code is not None and not _matches(exit_code, r"[0-9]+:[0-9]+"))
     ):
-        raise ExportError("The latest collection receipt is invalid.")
+        raise BundleError("The latest collection receipt is invalid.")
 
     artifacts = []
     for entry in entries:
@@ -88,7 +88,7 @@ def _latest_collection(directory: Path, submission: dict) -> dict | None:
             or entry["size_bytes"] < 0
             or not _matches(entry.get("sha256"), r"[a-f0-9]{64}")
         ):
-            raise ExportError("The latest collection receipt has invalid artifact metadata.")
+            raise BundleError("The latest collection receipt has invalid artifact metadata.")
         artifacts.append({key: entry[key] for key in ("path", "size_bytes", "sha256")})
 
     return {
@@ -100,18 +100,26 @@ def _latest_collection(directory: Path, submission: dict) -> dict | None:
     }
 
 
+def source_receipt(source: dict) -> dict:
+    if (
+        source.get("schema_version") != 1
+        or not _matches(source.get("git_commit"), r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+        or not _relative_path(source.get("job_script"))
+        or not _matches(source.get("source_sha256"), r"[a-f0-9]{64}")
+        or not _matches(source.get("job_script_sha256"), r"[a-f0-9]{64}")
+    ):
+        raise BundleError("The source receipt is invalid.")
+
+    keys = ("schema_version", "git_commit", "job_script", "source_sha256", "job_script_sha256")
+    return {key: source[key] for key in keys}
+
+
 def export_run(run_id: str, output: Path) -> Path:
     """Write the verified source archive and portable receipt to a new bundle."""
     submission = load_submission_record(run_id)
     directory = run_directory(run_id)
     source = _read_receipt(directory / "receipt.json")
-    if (
-        not _matches(source.get("git_commit"), r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
-        or not _relative_path(source.get("job_script"))
-        or not _matches(source.get("source_sha256"), r"[a-f0-9]{64}")
-        or not _matches(source.get("job_script_sha256"), r"[a-f0-9]{64}")
-    ):
-        raise ExportError("The source receipt is invalid.")
+    source = source_receipt(source)
 
     job_id = submission.get("slurm_job_id")
     cluster = submission.get("slurm_cluster")
@@ -119,7 +127,7 @@ def export_run(run_id: str, output: Path) -> Path:
         (job_id is not None and not _matches(job_id, r"[0-9]+"))
         or (cluster is not None and not _matches(cluster, r"[a-zA-Z0-9_.-]+"))
     ):
-        raise ExportError("The saved Slurm job identity is invalid.")
+        raise BundleError("The saved Slurm job identity is invalid.")
     _timestamp(submission.get("created_at"))
 
     receipt = {
@@ -138,9 +146,15 @@ def export_run(run_id: str, output: Path) -> Path:
         "collection": _latest_collection(directory, submission),
     }
 
+    parent = submission.get("parent_run_id")
+    if parent is not None:
+        if not _matches(parent, r"[a-f0-9]{32}"):
+            raise BundleError("The saved parent run ID is invalid.")
+        receipt["parent_run_id"] = parent
+
     output = output.absolute()
     if output.exists() or output.is_symlink():
-        raise ExportError(f"Output already exists: {output}")
+        raise BundleError(f"Output already exists: {output}")
     with TemporaryDirectory(prefix=".h2run-export-", dir=output.parent) as staging:
         staged = Path(staging) / "bundle.h2run"
         with ZipFile(staged, mode="x") as bundle:
@@ -149,14 +163,14 @@ def export_run(run_id: str, output: Path) -> Path:
 
         with ZipFile(staged) as bundle, bundle.open("source.tar.gz") as archive:
             if stream_sha256(archive) != receipt["source_sha256"]:
-                raise ExportError("The saved source archive failed SHA-256 verification.")
+                raise BundleError("The saved source archive failed SHA-256 verification.")
             archive.seek(0)
             if script_sha256(archive, receipt["job_script"]) != receipt["job_script_sha256"]:
-                raise ExportError("The archived job script failed SHA-256 verification.")
+                raise BundleError("The archived job script failed SHA-256 verification.")
 
         staged.chmod(0o600)
         try:
             os.link(staged, output)
         except FileExistsError as error:
-            raise ExportError(f"Output already exists: {output}") from error
+            raise BundleError(f"Output already exists: {output}") from error
     return output

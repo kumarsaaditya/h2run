@@ -1,4 +1,5 @@
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -422,6 +423,105 @@ print(output)
         self.assertIn("job script failed SHA-256", result.stderr)
         self.assertFalse(output.exists())
         self.assertEqual(list(self.root.glob(".h2run-export-*")), [])
+
+    def test_replay_uses_archived_source_and_the_recipient_account(self):
+        config = self.repo / "config"
+        config.mkdir()
+        (config / "job-link").symlink_to("../job.slurm")
+        self.git("add", "config")
+        self.git(
+            "-c", "user.name=h2run test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "Add in-tree link",
+        )
+        env, sender, _ = self.completed_run()
+        bundle = self.export_for_replay(env, sender)
+        self.job.write_bytes(b"changed after export")
+
+        laptop = self.root / "recipient"
+        remote = self.root / "recipient-remote"
+        laptop.mkdir()
+        remote.mkdir()
+        env.update(HOME=str(laptop), TEST_REMOTE_HOME=str(remote))
+        args = ("replay", bundle, "--account", "pi_recipient")
+        preview = self.run_cli(*args, "--dry-run", env=env)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn(sender.name, preview.stdout)
+        self.assertIn("--account=pi_recipient", preview.stdout)
+        self.assertFalse((laptop / ".h2run").exists())
+        self.assertFalse((remote / "ssh.log").exists())
+
+        result = self.run_cli(*args, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, = (laptop / ".h2run/runs").iterdir()
+        self.assertNotEqual(run.name, sender.name)
+        self.assertIn(run.name, result.stdout)
+        record = json.loads((run / "submission.json").read_text())
+        self.assertEqual(record["parent_run_id"], sender.name)
+        self.assertEqual(record["account"], "pi_recipient")
+        self.assertEqual(record["slurm_job_id"], "12345")
+        self.assertEqual((run / "source.tar.gz").read_bytes(), (sender / "source.tar.gz").read_bytes())
+        remote_source = remote / ".h2run/runs" / run.name / "source"
+        self.assertEqual((remote_source / "job.slurm").read_bytes(), self.script)
+        self.assertEqual((remote_source / "config/job-link").read_bytes(), self.script)
+        called = json.loads((remote / "sbatch.json").read_text())
+        self.assertIn("--account=pi_recipient", called["argv"])
+
+        exported = self.root / "replayed.h2run"
+        result = self.run_cli("export", run.name, "--out", exported, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with ZipFile(exported) as result_bundle:
+            receipt = json.loads(result_bundle.read("receipt.json"))
+        self.assertEqual(receipt["parent_run_id"], sender.name)
+
+    def test_replay_rejects_modified_or_escaping_source_before_ssh(self):
+        env, run, source = self.completed_run()
+        bundle = self.export_for_replay(env, run)
+        ssh_log = source.parents[3] / "ssh.log"
+        original_calls = ssh_log.read_text()
+        with ZipFile(bundle) as exported:
+            receipt = json.loads(exported.read("receipt.json"))
+        bad = self.root / "modified.h2run"
+        with ZipFile(bad, "w") as modified:
+            modified.writestr("receipt.json", json.dumps(receipt))
+            modified.writestr("source.tar.gz", b"changed bytes")
+        result = self.run_cli("replay", bad, "--account", "pi_recipient", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archive failed SHA-256", result.stderr)
+
+        for name, target, error in (
+            ("../escape", None, "Unsafe entry"),
+            ("out", "../escape", "link escapes"),
+        ):
+            with self.subTest(name=name):
+                archive = BytesIO()
+                with tarfile.open(
+                    fileobj=archive, mode="w:gz", pax_headers={"comment": receipt["git_commit"]},
+                ) as contents:
+                    script = tarfile.TarInfo("job.slurm")
+                    script.size = len(self.script)
+                    contents.addfile(script, BytesIO(self.script))
+                    entry = tarfile.TarInfo(name)
+                    if target is not None:
+                        entry.type = tarfile.SYMTYPE
+                        entry.linkname = target
+                    contents.addfile(entry)
+                data = archive.getvalue()
+                receipt["source_sha256"] = hashlib.sha256(data).hexdigest()
+                with ZipFile(bad, "w") as modified:
+                    modified.writestr("receipt.json", json.dumps(receipt))
+                    modified.writestr("source.tar.gz", data)
+                result = self.run_cli("replay", bad, "--account", "pi_recipient", env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+
+        self.assertEqual(list(run.parent.iterdir()), [run])
+        self.assertEqual(ssh_log.read_text(), original_calls)
+
+    def export_for_replay(self, env, run):
+        bundle = self.root / "shared.h2run"
+        result = self.run_cli("export", run.name, "--out", bundle, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return bundle
 
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")

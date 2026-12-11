@@ -6,7 +6,7 @@
 
 Give this project a ⭐ if its interesting and to support development! :)
 
-> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, and receipt export are available. Replay and investigation describe the target release.
+> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, and bundle replay are available. Investigation describes the target release.
 
 ## Install
 
@@ -94,7 +94,9 @@ h2run replay ./smoke.h2run --account pi_labmate --dry-run
 h2run replay ./smoke.h2run --account pi_labmate
 ```
 
-Replay verifies the archived source and declared inputs, then creates a fresh run linked to the original. External data stays in shared storage. If the receiving researcher needs to supply a different path, h2run checks the mapped input against the saved digest or dataset version. For the smoke job, compare the computation checksum in `results/smoke.json` across runs.
+During a dry run, h2run verifies the source and job script checksums, then prints the original run ID, Git revision, and Slurm command. Replay uses the archived source from the bundle and assigns a fresh run ID linked to the original. It can run from any directory.
+
+Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2. For the smoke job, collect `results/smoke.json` from each run and compare the computation checksum.
 
 ## Investigate a changed result
 

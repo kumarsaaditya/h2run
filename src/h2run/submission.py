@@ -117,13 +117,25 @@ def save_submission_record(path: Path, record: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def allocate_run_directory() -> Path:
+    directory = run_directory(uuid4().hex)
+    directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return directory
+
+
 def submit_job(job_script: Path, account: str) -> tuple[str, str]:
     """Submit a committed job and return its h2run and Slurm job IDs."""
-    run_id = uuid4().hex
-    directory = run_directory(run_id)
-    directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    receipt_path = create_snapshot(job_script, directory)
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    directory = allocate_run_directory()
+    create_snapshot(job_script, directory)
+    return submit_snapshot(directory, account)
+
+
+def submit_snapshot(
+    directory: Path, account: str, *, parent_run_id: str | None = None,
+) -> tuple[str, str]:
+    """Stage a prepared snapshot and submit its job."""
+    run_id = directory.name
+    receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
 
     job_name = f"h2run-{run_id}"
     record_path = directory / "submission.json"
@@ -136,6 +148,8 @@ def submit_job(job_script: Path, account: str) -> tuple[str, str]:
         "created_at": datetime.now(timezone.utc).isoformat(),
         "state": "staging",
     }
+    if parent_run_id is not None:
+        record["parent_run_id"] = parent_run_id
     save_submission_record(record_path, record)
 
     try:
