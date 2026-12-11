@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .bundle import BundleError, export_run
 from .collection import collect_outputs
+from .diff import compare_runs
 from .replay import prepare_replay, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
@@ -39,6 +40,22 @@ def _print_snapshot_plan(receipt: dict, account: str) -> None:
 def _print_ids(run_id: str, job_id: str) -> None:
     print(f"Run ID           {run_id}")
     print(f"Slurm job ID     {job_id}")
+
+
+def _print_comparison(report: dict) -> None:
+    print(f"Before  {report['before']['run_id']}")
+    print(f"After   {report['after']['run_id']}")
+    for side in ("before", "after"):
+        if report[side]["collection_id"] is None:
+            print(f"Collected results unavailable for the {side} run.")
+
+    if not report["changes"]:
+        print("No differences in comparable fields.")
+    for change in report["changes"]:
+        path = json.dumps(change["path"])[1:-1]
+        before = json.dumps(change["before"], sort_keys=True)
+        after = json.dumps(change["after"], sort_keys=True)
+        print(f"{path}  {before} -> {after}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,6 +96,11 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("--account", required=True, help="Recipient's Hoffman2 Slurm account")
     replay.add_argument("--dry-run", action="store_true", help="Verify and preview locally")
 
+    diff = commands.add_parser("diff", help="Compare two saved runs or bundle receipts offline.")
+    diff.add_argument("before", help="Earlier run ID or .h2run file")
+    diff.add_argument("after", help="Later run ID or .h2run file")
+    diff.add_argument("--json", action="store_true", help="Print a machine-readable comparison")
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -101,6 +123,12 @@ def main(argv: list[str] | None = None) -> int:
             print(collect_outputs(args.run_id, args.output))
         elif args.command == "export":
             print(export_run(args.run_id, args.out))
+        elif args.command == "diff":
+            report = compare_runs(args.before, args.after)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                _print_comparison(report)
         elif args.command == "replay":
             if args.dry_run:
                 with TemporaryDirectory(prefix="h2run-replay-") as directory:

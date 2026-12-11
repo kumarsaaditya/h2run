@@ -6,7 +6,7 @@
 
 Give this project a ⭐ if its interesting and to support development! :)
 
-> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, and bundle replay are available. Investigation describes the target release.
+> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, bundle replay, and offline comparison are available. Investigation describes the target release.
 
 ## Install
 
@@ -98,12 +98,24 @@ During a dry run, h2run verifies the source and job script checksums, then print
 
 Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2. For the smoke job, collect `results/smoke.json` from each run and compare the computation checksum.
 
-## Investigate a changed result
+## Compare two runs
 
-Compare two collected runs with `diff`. It works offline and shows changes to the recorded code, inputs, settings, runtime, and results. Use the optional AI investigator to turn those differences into a proposed experiment.
+Use local run IDs, exported bundles, or one of each.
 
 ```bash
 h2run diff run-a run-b
+h2run diff ./smoke.h2run run-b --json
+```
+
+The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
+
+`--json` emits a versioned report with before and after run IDs, collection IDs when available, and an ordered list of changed field paths and values.
+
+## Investigate a changed result
+
+The target AI investigator uses a receipt comparison to propose a follow-up experiment.
+
+```bash
 h2run explain run-a run-b --out experiment.json
 h2run replay run-b --plan experiment.json --dry-run
 ```

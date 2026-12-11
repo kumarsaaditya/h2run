@@ -6,7 +6,8 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+from zlib import error as CompressionError
 
 from .snapshot import script_sha256, stream_sha256
 from .submission import load_submission_record, run_directory
@@ -68,6 +69,11 @@ def _latest_collection(directory: Path, submission: dict) -> dict | None:
     if latest is None:
         return None
 
+    return collection_receipt(latest)
+
+
+def collection_receipt(latest: dict) -> dict:
+    _timestamp(latest.get("collected_at"))
     entries = latest.get("artifacts")
     state = latest.get("state")
     exit_code = latest.get("exit_code")
@@ -114,8 +120,24 @@ def source_receipt(source: dict) -> dict:
     return {key: source[key] for key in keys}
 
 
-def export_run(run_id: str, output: Path) -> Path:
-    """Write the verified source archive and portable receipt to a new bundle."""
+def read_bundle_receipt(bundle: ZipFile) -> dict:
+    """Read the portable receipt shared by replay and comparison."""
+    if sorted(bundle.namelist()) != ["receipt.json", "source.tar.gz"]:
+        raise BundleError("Expected one receipt.json and one source.tar.gz in the bundle.")
+    try:
+        data = json.loads(bundle.read("receipt.json"))
+    except (BadZipFile, ValueError, RuntimeError, CompressionError) as error:
+        raise BundleError("The bundle receipt could not be read.") from error
+    if not isinstance(data, dict):
+        raise BundleError("The bundle receipt must be a JSON object.")
+    if not _matches(data.get("run_id"), r"[0-9a-f]{32}"):
+        raise BundleError("The bundle receipt has an invalid run ID.")
+    source_receipt(data)
+    return data
+
+
+def load_run_receipt(run_id: str) -> dict:
+    """Assemble a portable receipt from a locally saved run."""
     submission = load_submission_record(run_id)
     directory = run_directory(run_id)
     source = _read_receipt(directory / "receipt.json")
@@ -152,6 +174,13 @@ def export_run(run_id: str, output: Path) -> Path:
             raise BundleError("The saved parent run ID is invalid.")
         receipt["parent_run_id"] = parent
 
+    return receipt
+
+
+def export_run(run_id: str, output: Path) -> Path:
+    """Write the verified source archive and portable receipt to a new bundle."""
+    receipt = load_run_receipt(run_id)
+    directory = run_directory(run_id)
     output = output.absolute()
     if output.exists() or output.is_symlink():
         raise BundleError(f"Output already exists: {output}")

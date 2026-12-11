@@ -3,14 +3,13 @@
 from collections import deque
 import json
 from pathlib import Path, PurePosixPath
-import re
 import shutil
 import tarfile
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
-from .bundle import BundleError, source_receipt
+from .bundle import BundleError, read_bundle_receipt, source_receipt
 from .snapshot import stream_sha256
 from .submission import allocate_run_directory, submit_snapshot
 
@@ -90,14 +89,8 @@ def prepare_replay(bundle_path: Path, destination: Path) -> tuple[str, dict]:
     """Verify a bundle and prepare a local copy of its original snapshot."""
     try:
         with ZipFile(bundle_path) as bundle:
-            if sorted(bundle.namelist()) != ["receipt.json", "source.tar.gz"]:
-                raise BundleError("Expected one receipt.json and one source.tar.gz in the bundle.")
-            data = json.loads(bundle.read("receipt.json"))
-            if not isinstance(data, dict):
-                raise BundleError("The bundle receipt must be a JSON object.")
-            parent_id = data.get("run_id")
-            if not isinstance(parent_id, str) or not re.fullmatch(r"[0-9a-f]{32}", parent_id):
-                raise BundleError("The bundle receipt has an invalid run ID.")
+            data = read_bundle_receipt(bundle)
+            parent_id = data["run_id"]
             receipt = source_receipt(data)
 
             destination.mkdir(mode=0o700)

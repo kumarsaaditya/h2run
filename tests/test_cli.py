@@ -523,6 +523,89 @@ print(output)
         self.assertEqual(result.returncode, 0, result.stderr)
         return bundle
 
+    def test_diff_compares_saved_runs_and_shared_receipts_offline(self):
+        env, before, source = self.completed_run()
+        exported = self.root / "before.h2run"
+
+        def collect_files(run, staged, files):
+            outputs = []
+            for name, data in files.items():
+                path = staged / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                outputs.extend(("--output", name))
+            result = self.run_cli("collect", run.name, *outputs, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        output = "results/score~v1.json"
+        collect_files(before, source, {output: b"old", "removed.log": b"removed", "same": b"same"})
+        result = self.run_cli("export", before.name, "--out", exported, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        old_calls = source.parents[3] / "ssh.log"
+        old_trace = old_calls.read_text()
+
+        self.job.write_bytes(b"#!/bin/sh\necho changed\n")
+        self.git("add", "job.slurm")
+        self.git(
+            "-c", "user.name=h2run test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "Change fixture job",
+        )
+        remote = self.root / "after-cluster"
+        remote.mkdir()
+        env["TEST_REMOTE_HOME"] = str(remote)
+        result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after, = set(before.parent.iterdir()) - {before}
+        env["TEST_SACCT"] = f"12345|h2run-{after.name}|FAILED|testcluster|1:0"
+        after_source = remote / ".h2run/runs" / after.name / "source"
+        collect_files(after, after_source, {output: b"new score", "added.log": b"new", "same": b"same"})
+
+        new_calls = remote / "ssh.log"
+        new_trace = new_calls.read_text()
+        result = self.run_cli("diff", exported, after.name, "--json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        local = self.run_cli("diff", before.name, after.name, "--json", env=env)
+        self.assertEqual(local.returncode, 0, local.stderr)
+        self.assertEqual(result.stdout, local.stdout)
+        self.assertEqual(old_calls.read_text(), old_trace)
+        self.assertEqual(new_calls.read_text(), new_trace)
+
+        report = json.loads(result.stdout)
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["before"]["run_id"], before.name)
+        self.assertEqual(report["after"]["run_id"], after.name)
+        changes = {item["path"]: item for item in report["changes"]}
+        self.assertIn("/source/git_commit", changes)
+        self.assertIn("/source/job_script_sha256", changes)
+        self.assertEqual(changes["/collection/state"]["after"], "FAILED")
+        self.assertEqual(changes["/collection/exit_code"]["before"], "0:0")
+        self.assertEqual(changes["/collection/exit_code"]["after"], "1:0")
+        changed = changes["/collection/artifacts/results~1score~0v1.json"]
+        self.assertEqual(changed["before"]["sha256"], hashlib.sha256(b"old").hexdigest())
+        self.assertEqual(changed["after"]["size_bytes"], len(b"new score"))
+        self.assertIsNone(changes["/collection/artifacts/added.log"]["before"])
+        self.assertIsNone(changes["/collection/artifacts/removed.log"]["after"])
+        self.assertNotIn("/collection/artifacts/same", changes)
+
+    def test_diff_reports_missing_collections_separately_from_changes(self):
+        env, run, source = self.completed_run()
+        before = self.export_for_replay(env, run)
+        (source / "slurm-12345.out").write_bytes(b"result")
+        collected = self.run_cli("collect", run.name, env=env)
+        self.assertEqual(collected.returncode, 0, collected.stderr)
+
+        result = self.run_cli("diff", before, run.name, "--json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["before"]["collection_id"])
+        self.assertIsNotNone(report["after"]["collection_id"])
+        self.assertEqual(report["changes"], [])
+
+        result = self.run_cli("diff", before, run.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Collected results unavailable for the before run", result.stdout)
+        self.assertIn("No differences in comparable fields", result.stdout)
+
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
         result = self.run_cli("snapshot", self.job, "--out", self.output)
