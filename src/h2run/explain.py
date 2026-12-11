@@ -1,0 +1,99 @@
+"""Suggest a follow-up from the evidence already recorded by h2run."""
+
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .bundle import BundleError
+
+
+def plan_investigation(report: dict) -> dict:
+    """Build a deterministic investigation from a versioned comparison."""
+    source = []
+    results = []
+    gaps = []
+    for index, change in enumerate(report["changes"]):
+        path = change["path"]
+        reference = {"pointer": f"/comparison/changes/{index}", "field": path}
+        if path.startswith("/source/"):
+            source.append(reference)
+        elif path.startswith("/collection/"):
+            if change["before"] is None or change["after"] is None:
+                gaps.append(reference)
+            else:
+                results.append(reference)
+
+    missing = [
+        {"pointer": f"/comparison/{side}/collection_id", "field": f"/{side}/collection_id"}
+        for side in ("before", "after")
+        if report[side]["collection_id"] is None
+    ]
+    after_run = report["after"]["run_id"]
+
+    if missing:
+        finding = "At least one receipt has no output collection."
+        recommendation = {
+            "kind": "collect_missing_results",
+            "description": "Collect the same relevant outputs from both runs and compare the updated receipts.",
+        }
+        evidence = missing
+    elif results and source:
+        finding = "The recorded source and at least one comparable outcome changed."
+        recommendation = {
+            "kind": "inspect_source_changes",
+            "description": (
+                "Compare the archived source to identify one relevant change. "
+                "Test that change while holding the inputs and runtime fixed."
+            ),
+        }
+        evidence = source + results
+    elif results:
+        finding = "At least one comparable outcome changed with the same recorded source."
+        recommendation = {
+            "kind": "repeat_after_run",
+            "run_id": after_run,
+            "description": (
+                "Replay the after run with the same inputs and runtime. "
+                "Collect the same outputs to see whether the change repeats."
+            ),
+        }
+        evidence = results
+    elif gaps:
+        finding = "The receipts contain different sets of recorded results."
+        recommendation = {
+            "kind": "collect_comparable_results",
+            "description": (
+                "Collect matching output paths and include Slurm exit codes where available."
+            ),
+        }
+        evidence = gaps
+    else:
+        finding = "The comparable recorded outcomes show no changes."
+        recommendation = None
+        evidence = source
+
+    return {
+        "schema_version": 1,
+        "method": "rules",
+        "finding": finding,
+        "recommendation": recommendation,
+        "evidence": evidence,
+        "comparison": report,
+    }
+
+
+def save_investigation(plan: dict, output: Path) -> Path:
+    """Publish a complete plan at a new path."""
+    output = output.absolute()
+    if output.exists() or output.is_symlink():
+        raise BundleError(f"Output already exists: {output}")
+    with TemporaryDirectory(prefix=".h2run-explain-", dir=output.parent) as directory:
+        staged = Path(directory) / "investigation.json"
+        staged.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+        staged.chmod(0o600)
+        try:
+            os.link(staged, output)
+        except FileExistsError as error:
+            raise BundleError(f"Output already exists: {output}") from error
+    return output

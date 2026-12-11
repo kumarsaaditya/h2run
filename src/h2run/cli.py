@@ -11,6 +11,7 @@ from . import __version__
 from .bundle import BundleError, export_run
 from .collection import collect_outputs
 from .diff import compare_runs
+from .explain import plan_investigation, save_investigation
 from .replay import prepare_replay, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
@@ -58,6 +59,17 @@ def _print_comparison(report: dict) -> None:
         print(f"{path}  {before} -> {after}")
 
 
+def _print_investigation(plan: dict) -> None:
+    print(plan["finding"])
+    if plan["recommendation"] is not None:
+        print(f"Next check  {plan['recommendation']['description']}")
+    if plan["evidence"]:
+        print("Evidence")
+        for reference in plan["evidence"]:
+            field = json.dumps(reference["field"])[1:-1]
+            print(f"  {field}  ({reference['pointer']})")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="h2run", description="Create reproducible research run receipts."
@@ -101,6 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("after", help="Later run ID or .h2run file")
     diff.add_argument("--json", action="store_true", help="Print a machine-readable comparison")
 
+    explain = commands.add_parser("explain", help="Suggest a follow-up from recorded evidence.")
+    explain.add_argument("before", help="Earlier run ID or .h2run file")
+    explain.add_argument("after", help="Later run ID or .h2run file")
+    explain.add_argument("--out", type=Path, help="Write the investigation plan to a new JSON file")
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -129,6 +146,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(report, indent=2))
             else:
                 _print_comparison(report)
+        elif args.command == "explain":
+            plan = plan_investigation(compare_runs(args.before, args.after))
+            output = save_investigation(plan, args.out) if args.out is not None else None
+            _print_investigation(plan)
+            if output is not None:
+                print(f"Plan  {output}")
         elif args.command == "replay":
             if args.dry_run:
                 with TemporaryDirectory(prefix="h2run-replay-") as directory:

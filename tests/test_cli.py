@@ -606,6 +606,35 @@ print(output)
         self.assertIn("Collected results unavailable for the before run", result.stdout)
         self.assertIn("No differences in comparable fields", result.stdout)
 
+    def test_explain_writes_an_offline_plan_without_overwriting_it(self):
+        env, run, source = self.completed_run()
+        bundle = self.export_for_replay(env, run)
+        ssh_log = source.parents[3] / "ssh.log"
+        original_calls = ssh_log.read_text()
+        output = self.root / "experiment.json"
+        result = self.run_cli("explain", bundle, run.name, "--out", output, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Next check", result.stdout)
+        self.assertIn("/comparison/before/collection_id", result.stdout)
+
+        saved = output.read_bytes()
+        plan = json.loads(saved)
+        self.assertEqual(plan["schema_version"], 1)
+        self.assertEqual(plan["method"], "rules")
+        self.assertEqual(plan["recommendation"]["kind"], "collect_missing_results")
+        self.assertEqual(plan["comparison"]["after"]["run_id"], run.name)
+        for item in plan["evidence"]:
+            value = plan
+            for token in item["pointer"].split("/")[1:]:
+                value = value[token]
+            self.assertIsNone(value)
+
+        second = self.run_cli("explain", bundle, run.name, "--out", output, env=env)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn("already exists", second.stderr)
+        self.assertEqual(output.read_bytes(), saved)
+        self.assertEqual(ssh_log.read_text(), original_calls)
+
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
         result = self.run_cli("snapshot", self.job, "--out", self.output)

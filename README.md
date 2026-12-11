@@ -6,7 +6,7 @@
 
 Give this project a ⭐ if its interesting and to support development! :)
 
-> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, bundle replay, and offline comparison are available. Investigation describes the target release.
+> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, bundle replay, offline comparison, and rules-based investigation are available.
 
 ## Install
 
@@ -113,16 +113,16 @@ The comparison runs offline and reads the saved receipts. It reports changes to 
 
 ## Investigate a changed result
 
-The target AI investigator uses a receipt comparison to propose a follow-up experiment.
+Use `explain` with local run IDs, exported bundles, or one of each.
 
 ```bash
-h2run explain run-a run-b --out experiment.json
-h2run replay run-b --plan experiment.json --dry-run
+h2run explain run-a run-b
+h2run explain ./smoke.h2run run-b --out experiment.json
 ```
 
-For example, two classifier runs use the same held-out test set, but the second scores lower after the training split and a dependency change. The investigator links to both recorded changes and proposes restoring the original training split while keeping the newer dependency. h2run verifies the evidence references and checks that the proposed plan changes only that variable. After reviewing the plan, submit the rerun yourself and use its result to test the hypothesis.
+The investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and a comparable outcome changed, it suggests repeating the later run with the same inputs and runtime.
 
-SSH credentials stay with OpenSSH. Export bundles contain the receipt and the approved source snapshot. If you use a hosted model, `explain` previews the selected receipt fields and log excerpts before sending them.
+`--out` saves a versioned investigation plan with the complete comparison and evidence pointers. The plan records a recommendation for the researcher to review. Model-assisted ranking and applying a proposed change during replay are target release milestones.
 
 ## What a receipt contains
 
