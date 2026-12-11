@@ -11,7 +11,8 @@ from . import __version__
 from .bundle import BundleError, export_run
 from .collection import collect_outputs
 from .diff import compare_runs
-from .explain import plan_investigation, save_investigation
+from .explain import investigation_output_path, plan_investigation, save_investigation
+from .model import ModelError, ask_openai, model_request, validate_recommendation
 from .replay import prepare_replay, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
@@ -63,6 +64,8 @@ def _print_investigation(plan: dict) -> None:
     print(plan["finding"])
     if plan["recommendation"] is not None:
         print(f"Next check  {plan['recommendation']['description']}")
+    if "model_rationale" in plan:
+        print(f"Model rationale  {plan['model_rationale']}")
     if plan["evidence"]:
         print("Evidence")
         for reference in plan["evidence"]:
@@ -118,7 +121,15 @@ def main(argv: list[str] | None = None) -> int:
     explain.add_argument("after", help="Later run ID or .h2run file")
     explain.add_argument("--out", type=Path, help="Write the investigation plan to a new JSON file")
 
+    explain.add_argument("--model", help="OpenAI model for a local request preview")
+    explain.add_argument("--send", action="store_true", help="Send the previewed request to OpenAI")
+
     args = parser.parse_args(argv)
+    if args.command == "explain":
+        if args.send and args.model is None:
+            explain.error("--send requires --model")
+        if args.model is not None and not args.send and args.out is not None:
+            explain.error("--out saves a plan. Run the model preview without --out.")
     if args.command is None:
         parser.print_help()
         return 0
@@ -147,8 +158,15 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_comparison(report)
         elif args.command == "explain":
+            path = investigation_output_path(args.out) if args.out is not None else None
             plan = plan_investigation(compare_runs(args.before, args.after))
-            output = save_investigation(plan, args.out) if args.out is not None else None
+            if args.model is not None and plan["recommendation"] is not None:
+                payload = model_request(plan, args.model)
+                if not args.send:
+                    print(json.dumps(payload, indent=2))
+                    return 0
+                plan = validate_recommendation(plan, args.model, ask_openai(payload))
+            output = save_investigation(plan, path) if path is not None else None
             _print_investigation(plan)
             if output is not None:
                 print(f"Plan  {output}")
@@ -164,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
             _print_submission_plan(args.job_script, args.account)
         else:
             _print_ids(*submit_job(args.job_script, args.account))
-    except (BundleError, SnapshotError, SubmissionError, OSError) as error:
+    except (BundleError, ModelError, SnapshotError, SubmissionError, OSError) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1
 

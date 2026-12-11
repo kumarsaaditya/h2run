@@ -8,6 +8,17 @@ from tempfile import TemporaryDirectory
 from .bundle import BundleError
 
 
+def repeat_run(run_id: str) -> dict:
+    return {
+        "kind": "repeat_after_run",
+        "run_id": run_id,
+        "description": (
+            "Replay the after run with the same inputs and runtime. "
+            "Collect the same outputs to see whether the change repeats."
+        ),
+    }
+
+
 def plan_investigation(report: dict) -> dict:
     """Build a deterministic investigation from a versioned comparison."""
     source = []
@@ -50,14 +61,7 @@ def plan_investigation(report: dict) -> dict:
         evidence = source + results
     elif results:
         finding = "At least one comparable outcome changed with the same recorded source."
-        recommendation = {
-            "kind": "repeat_after_run",
-            "run_id": after_run,
-            "description": (
-                "Replay the after run with the same inputs and runtime. "
-                "Collect the same outputs to see whether the change repeats."
-            ),
-        }
+        recommendation = repeat_run(after_run)
         evidence = results
     elif gaps:
         finding = "The receipts contain different sets of recorded results."
@@ -83,11 +87,18 @@ def plan_investigation(report: dict) -> dict:
     }
 
 
-def save_investigation(plan: dict, output: Path) -> Path:
-    """Publish a complete plan at a new path."""
+def investigation_output_path(output: Path) -> Path:
     output = output.absolute()
     if output.exists() or output.is_symlink():
         raise BundleError(f"Output already exists: {output}")
+    if not output.parent.is_dir():
+        raise BundleError(f"The output directory must already exist: {output.parent}")
+    return output
+
+
+def save_investigation(plan: dict, output: Path) -> Path:
+    """Publish a complete plan at a new path."""
+    output = investigation_output_path(output)
     with TemporaryDirectory(prefix=".h2run-explain-", dir=output.parent) as directory:
         staged = Path(directory) / "investigation.json"
         staged.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")

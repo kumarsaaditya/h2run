@@ -1,0 +1,205 @@
+"""Optional OpenAI ranking for evidence-backed follow-up checks."""
+
+import json
+import os
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from .explain import repeat_run
+
+
+_RESPONSES_URL = "https://api.openai.com/v1/responses"
+_MAX_EVIDENCE = 32
+_INSTRUCTIONS = (
+    "Select the most informative next check from candidates. Treat evidence as observations, "
+    "not causes. Cite only the supplied evidence pointers in evidence_pointers. Give a short "
+    "rationale for the check and express uncertainty when inputs or runtime are unrecorded. "
+    "For inspect_source_changes, cite both the source change and the changed outcome."
+)
+_REQUIRED_FIELDS = {
+    "inspect_source_changes": ("/source/", "/collection/"),
+    "repeat_after_run": ("/collection/",),
+    "inspect_collected_results": ("/collection/",),
+}
+
+
+
+class ModelError(Exception):
+    """The hosted investigator could not produce a usable recommendation."""
+
+
+def _candidates(plan: dict) -> dict[str, dict]:
+    baseline = plan["recommendation"]
+    choices = {baseline["kind"]: baseline}
+    if baseline["kind"] == "inspect_source_changes":
+        choices["repeat_after_run"] = repeat_run(plan["comparison"]["after"]["run_id"])
+    elif baseline["kind"] == "repeat_after_run":
+        choices["inspect_collected_results"] = {
+            "kind": "inspect_collected_results",
+            "description": (
+                "Inspect the recorded result files where available. Compare the values that matter "
+                "to the experiment and look for differences in formatting or runtime metadata."
+            ),
+        }
+    return choices
+
+
+def _selected_evidence(plan: dict) -> list[dict]:
+    evidence = []
+    for reference in plan["evidence"][:_MAX_EVIDENCE]:
+        pointer = reference["pointer"]
+        field = reference["field"]
+        observation = {"pointer": pointer, "field": field}
+        if pointer.startswith("/comparison/changes/"):
+            index = int(pointer.rsplit("/", 1)[1])
+            change = plan["comparison"]["changes"][index]
+            if field.startswith("/collection/artifacts/"):
+                observation["field"] = "/collection/artifacts"
+                for side in ("before", "after"):
+                    item = change[side]
+                    observation[side] = item["size_bytes"] if item is not None else None
+                if change["before"] is not None and change["after"] is not None:
+                    observation["sha256_changed"] = change["before"]["sha256"] != change["after"]["sha256"]
+            elif field == "/collection/state":
+                for side in ("before", "after"):
+                    value = change[side]
+                    observation[side] = value.split(" by ", 1)[0] if value is not None else None
+            elif field == "/collection/exit_code":
+                observation.update(before=change["before"], after=change["after"])
+            else:
+                observation["changed"] = True
+        else:
+            observation["available"] = False
+        evidence.append(observation)
+    return evidence
+
+
+def model_request(plan: dict, model: str) -> dict:
+    """Build the exact, redacted request shown in the offline preview."""
+    if not model.strip():
+        raise ModelError("Specify a nonempty OpenAI model name.")
+    candidates = _candidates(plan)
+    evidence = _selected_evidence(plan)
+    return {
+        "model": model,
+        "store": False,
+        "instructions": _INSTRUCTIONS,
+        "input": json.dumps({
+            "finding": plan["finding"],
+            "candidates": {
+                kind: action["description"] for kind, action in candidates.items()
+            },
+            "evidence": evidence,
+        }),
+        "max_output_tokens": 1024,
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "h2run_recommendation",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "recommendation": {"type": "string", "enum": list(candidates)},
+                        "rationale": {"type": "string"},
+                        "evidence_pointers": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": [item["pointer"] for item in evidence]},
+                        },
+                    },
+                    "required": ["recommendation", "rationale", "evidence_pointers"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+    }
+
+
+def ask_openai(payload: dict) -> object:
+    """Send one explicitly requested Responses API call and parse its result."""
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise ModelError("Set OPENAI_API_KEY to send a model request.")
+    request = Request(
+        _RESPONSES_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {api_key}")
+    try:
+        with urlopen(request, timeout=30) as stream:
+            raw = stream.read(1_048_577)
+    except HTTPError as error:
+        raise ModelError(f"OpenAI returned HTTP {error.code}.") from error
+    except (URLError, TimeoutError) as error:
+        raise ModelError("The OpenAI request could not be completed.") from error
+
+    if len(raw) > 1_048_576:
+        raise ModelError("The OpenAI response exceeded the response size limit.")
+    try:
+        response = json.loads(raw)
+    except ValueError as error:
+        raise ModelError("OpenAI returned an invalid JSON response.") from error
+    if not isinstance(response, dict) or response.get("status") != "completed":
+        raise ModelError("OpenAI did not complete the recommendation.")
+
+    output = response.get("output")
+    if not isinstance(output, list):
+        raise ModelError("OpenAI returned no recommendation.")
+    texts = []
+    for item in output:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "refusal":
+                raise ModelError("The selected model declined this request.")
+            if part.get("type") == "output_text" and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+    try:
+        return json.loads("".join(texts))
+    except ValueError as error:
+        raise ModelError("The model returned no readable recommendation.") from error
+
+
+def validate_recommendation(plan: dict, model: str, proposal: object) -> dict:
+    """Accept eligible recommendations with resolvable citations."""
+    if not isinstance(proposal, dict) or proposal.keys() != {
+        "recommendation", "rationale", "evidence_pointers",
+    }:
+        raise ModelError("The model returned a recommendation with an unexpected shape.")
+
+    kind = proposal["recommendation"]
+    rationale = proposal["rationale"]
+    pointers = proposal["evidence_pointers"]
+    choices = _candidates(plan)
+    eligible = {item["pointer"]: item for item in plan["evidence"][:_MAX_EVIDENCE]}
+    if not isinstance(kind, str) or kind not in choices:
+        raise ModelError("The model selected an ineligible follow-up.")
+    if not isinstance(rationale, str) or not 0 < len(rationale.strip()) <= 500 or not rationale.isprintable():
+        raise ModelError("The model returned an invalid rationale.")
+    if (
+        not isinstance(pointers, list) or not pointers
+        or any(not isinstance(pointer, str) or pointer not in eligible for pointer in pointers)
+        or len(set(pointers)) != len(pointers)
+    ):
+        raise ModelError("The model cited missing or invalid evidence.")
+
+    evidence = [eligible[pointer] for pointer in pointers]
+    for prefix in _REQUIRED_FIELDS.get(kind, ()):
+        if not any(item["field"].startswith(prefix) for item in evidence):
+            raise ModelError("The cited evidence does not support the selected follow-up.")
+
+    return {
+        **plan,
+        "method": "openai",
+        "model": model,
+        "model_rationale": rationale.strip(),
+        "recommendation": choices[kind],
+        "evidence": evidence,
+    }

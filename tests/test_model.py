@@ -1,0 +1,127 @@
+import contextlib
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from h2run.cli import main
+from h2run.explain import plan_investigation
+from h2run.model import ModelError, ask_openai, model_request, validate_recommendation
+
+
+class HostedInvestigationTests(unittest.TestCase):
+    def setUp(self):
+        self.comparison = {
+            "schema_version": 1,
+            "before": {"run_id": "private-before-run", "collection_id": "collection-a"},
+            "after": {"run_id": "private-after-run", "collection_id": "collection-b"},
+            "changes": [
+                {"path": "/source/git_commit", "before": "private-digest-a", "after": "private-digest-b"},
+                {
+                    "path": "/collection/artifacts/private-results.json",
+                    "before": {"sha256": "private-output-a", "size_bytes": 4},
+                    "after": {"sha256": "private-output-b", "size_bytes": 8},
+                },
+            ],
+        }
+        self.plan = plan_investigation(self.comparison)
+        self.proposal = {
+            "recommendation": "repeat_after_run",
+            "rationale": "Check whether the changed output is reproducible.",
+            "evidence_pointers": ["/comparison/changes/1"],
+        }
+
+    def response(self, proposal):
+        return BytesIO(json.dumps({
+            "status": "completed",
+            "output": [
+                {"type": "reasoning"},
+                {"type": "message", "content": [{"type": "output_text", "text": json.dumps(proposal)}]},
+            ],
+        }).encode())
+
+    def test_cli_preview_is_offline_and_redacts_receipt_identifiers(self):
+        stdout = StringIO()
+        with (
+            patch("h2run.cli.compare_runs", return_value=self.comparison),
+            patch("h2run.model.urlopen") as request,
+            contextlib.redirect_stdout(stdout),
+        ):
+            self.assertEqual(main(["explain", "before", "after", "--model", "test-model"]), 0)
+        request.assert_not_called()
+        preview = json.loads(stdout.getvalue())
+        self.assertEqual(preview, model_request(self.plan, "test-model"))
+        self.assertFalse(preview["store"])
+        self.assertNotIn("private-", json.dumps(preview))
+        evidence = json.loads(preview["input"])["evidence"]
+        self.assertEqual(evidence[1], {
+            "pointer": "/comparison/changes/1", "field": "/collection/artifacts",
+            "before": 4, "after": 8, "sha256_changed": True,
+        })
+
+    def test_cli_sends_once_and_saves_the_validated_recommendation(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "experiment.json"
+            with (
+                patch("h2run.cli.compare_runs", return_value=self.comparison),
+                patch("h2run.model.urlopen", return_value=self.response(self.proposal)) as request,
+                patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}),
+                contextlib.redirect_stdout(StringIO()),
+            ):
+                result = main([
+                    "explain", "before", "after", "--model", "test-model", "--send", "--out", str(output),
+                ])
+            self.assertEqual(result, 0)
+            plan = json.loads(output.read_text())
+        request.assert_called_once()
+        outbound = request.call_args.args[0]
+        self.assertEqual(outbound.full_url, "https://api.openai.com/v1/responses")
+        self.assertEqual(outbound.get_header("Authorization"), "Bearer test-only")
+        self.assertEqual(json.loads(outbound.data), model_request(self.plan, "test-model"))
+        self.assertEqual(plan["method"], "openai")
+        self.assertEqual(plan["recommendation"]["kind"], "repeat_after_run")
+        self.assertEqual(plan["evidence"], [
+            {"pointer": "/comparison/changes/1", "field": "/collection/artifacts/private-results.json"},
+        ])
+
+    def test_ineligible_uncited_or_unsupported_model_choices_are_rejected(self):
+        cases = [
+            ({"recommendation": "run_shell"}, "ineligible"),
+            ({"evidence_pointers": ["/comparison/changes/30"]}, "evidence"),
+            ({"evidence_pointers": []}, "evidence"),
+            ({"evidence_pointers": ["/comparison/changes/0"]}, "does not support"),
+        ]
+        for changes, message in cases:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ModelError, message):
+                validate_recommendation(self.plan, "test-model", {**self.proposal, **changes})
+
+    def test_cli_rejects_an_existing_output_before_sending(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "experiment.json"
+            output.write_text("keep")
+            with (
+                patch("h2run.cli.compare_runs", return_value=self.comparison),
+                patch("h2run.model.urlopen") as request,
+                contextlib.redirect_stderr(StringIO()),
+            ):
+                result = main([
+                    "explain", "before", "after", "--model", "test-model", "--send", "--out", str(output),
+                ])
+            self.assertEqual(result, 1)
+            self.assertEqual(output.read_text(), "keep")
+        request.assert_not_called()
+
+    def test_provider_refusal_is_reported(self):
+        raw = BytesIO(json.dumps({
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "Unavailable"}]}],
+        }).encode())
+        with (
+            patch("h2run.model.urlopen", return_value=raw),
+            patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}),
+            self.assertRaisesRegex(ModelError, "declined"),
+        ):
+            ask_openai(model_request(self.plan, "test-model"))

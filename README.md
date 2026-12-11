@@ -6,7 +6,7 @@
 
 Give this project a ⭐ if its interesting and to support development! :)
 
-> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, bundle replay, offline comparison, and rules-based investigation are available.
+> Local snapshots, submission previews, Hoffman2 submission, status checks, output collection, receipt export, bundle replay, offline comparison, and optional model-assisted investigation are available.
 
 ## Install
 
@@ -120,9 +120,22 @@ h2run explain run-a run-b
 h2run explain ./smoke.h2run run-b --out experiment.json
 ```
 
-The investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and a comparable outcome changed, it suggests repeating the later run with the same inputs and runtime.
+By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and a comparable outcome changed, it suggests repeating the later run with the same inputs and runtime.
 
-`--out` saves a versioned investigation plan with the complete comparison and evidence pointers. The plan records a recommendation for the researcher to review. Model-assisted ranking and applying a proposed change during replay are target release milestones.
+`--out` saves a versioned investigation plan with the complete comparison and evidence pointers.
+
+### Use the hosted investigator
+
+Choose an OpenAI model that supports Structured Outputs and replace `MODEL_ID` with its identifier. The first command prints the exact request locally. To send it, set `OPENAI_API_KEY` in your environment and run the second command. [OpenAI Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+```bash
+h2run explain run-a run-b --model MODEL_ID
+h2run explain run-a run-b --model MODEL_ID --send --out experiment.json
+```
+
+The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
+
+h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. The investigator proposes next checks. Applying a proposed change during replay is a target release milestone.
 
 ## What a receipt contains
 
