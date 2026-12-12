@@ -1,0 +1,52 @@
+# Investigate a classifier regression
+
+This example trains a nearest-centroid classifier on synthetic data and measures accuracy on one fixed test set. The second run changes both its training split and seed. A controlled replay restores just the training split to test whether that change accounts for the drop in this fixture.
+
+| Run | Training split | Seed | Expected accuracy |
+| --- | --- | --- | --- |
+| Baseline | `balanced-v1` | 7 | 8 of 8 |
+| Changed | `shifted-v1` | 19 | 6 of 8 |
+| Controlled replay | `balanced-v1` | 19 | 8 of 8 |
+
+## Run on Hoffman2
+
+From a clean checkout with [Hoffman2 access configured](../../README.md#connect-to-hoffman2), submit both variants. Replace `pi_example` with your account.
+
+```bash
+h2run submit examples/classifier/job.slurm --account pi_example --param TRAIN_SPLIT=balanced-v1 --param SEED=7
+h2run submit examples/classifier/job.slurm --account pi_example --param TRAIN_SPLIT=shifted-v1 --param SEED=19
+```
+
+Use the returned h2run IDs in place of `run-a` and `run-b`. Check that both jobs finished, then collect the result from each one and save an investigation plan.
+
+```bash
+h2run status run-a
+h2run status run-b
+h2run collect run-a --output results/classifier.json
+h2run collect run-b --output results/classifier.json
+mkdir -p .h2run
+h2run explain run-a run-b --out .h2run/classifier-plan.json
+```
+
+Preview a replay that restores `TRAIN_SPLIT` and keeps the later run's seed. After checking the preview, submit it.
+
+```bash
+h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --parameter TRAIN_SPLIT --dry-run
+h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --parameter TRAIN_SPLIT
+```
+
+After the replay finishes, collect `results/classifier.json` with its new run ID. Open each `files/results/classifier.json` beside the corresponding collection receipt. The three files should share a test-set checksum, and the replay's accuracy should return to the baseline.
+
+## Run the workload locally
+
+The workload uses only the Python standard library. From the repository root, these commands reproduce the three scores without a Slurm account.
+
+```bash
+mkdir -p .h2run/classifier
+printf '%s\n' '{"TRAIN_SPLIT":"balanced-v1","SEED":"7"}' > .h2run/classifier/baseline-params.json
+printf '%s\n' '{"TRAIN_SPLIT":"shifted-v1","SEED":"19"}' > .h2run/classifier/changed-params.json
+printf '%s\n' '{"TRAIN_SPLIT":"balanced-v1","SEED":"19"}' > .h2run/classifier/replay-params.json
+python3 examples/classifier/workload.py --parameters .h2run/classifier/baseline-params.json --output .h2run/classifier/baseline.json
+python3 examples/classifier/workload.py --parameters .h2run/classifier/changed-params.json --output .h2run/classifier/changed.json
+python3 examples/classifier/workload.py --parameters .h2run/classifier/replay-params.json --output .h2run/classifier/replay.json
+```

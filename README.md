@@ -134,6 +134,10 @@ When a plan cites several changed parameters, add `--parameter NAME` to choose o
 
 h2run checks both receipts against the saved comparison. It restores the selected parameter to its earlier value or removes it if it was absent, using the after run's archived source and other recorded parameters. The new receipt records the applied change and links to the after run.
 
+## Classifier regression demo
+
+The [classifier example](examples/classifier/README.md) uses a fixed test set to show a reproducible accuracy drop. Submit both variants, generate an investigation plan, then replay with one parameter restored and compare the three results. The example also runs locally with the Python standard library.
+
 ## Compare two runs
 
 Use local run IDs, exported bundles, or one of each.

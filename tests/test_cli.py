@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -675,6 +676,59 @@ print(output)
         self.assertIn("already exists", second.stderr)
         self.assertEqual(output.read_bytes(), saved)
         self.assertEqual(ssh_log.read_text(), original_calls)
+
+    def test_classifier_demo_recovers_accuracy_with_one_parameter_replay(self):
+        example = SOURCE.parent / "examples" / "classifier"
+        shutil.copytree(example, self.repo / "examples" / "classifier")
+        self.git("add", "examples/classifier")
+        self.git(
+            "-c", "user.name=h2run test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "Add classifier fixture",
+        )
+        env, local_runs, _ = self.fake_cluster()
+        account = ("--account", "pi_example")
+        script = "examples/classifier/job.slurm"
+
+        def finish_and_collect(name, *command):
+            remote = self.root / name
+            remote.mkdir()
+            env["TEST_REMOTE_HOME"] = str(remote)
+            existing = set(local_runs.iterdir()) if local_runs.exists() else set()
+            submitted = self.run_cli(*command, *account, env=env)
+            self.assertEqual(submitted.returncode, 0, submitted.stderr)
+            run, = set(local_runs.iterdir()) - existing
+            source = remote / ".h2run/runs" / run.name / "source"
+            workload = subprocess.run(
+                ["bash", script], cwd=source,
+                env={**os.environ, "SLURM_SUBMIT_DIR": str(source)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(workload.returncode, 0, workload.stderr)
+            env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
+            collected = self.run_cli("collect", run.name, "--output", "results/classifier.json", env=env)
+            self.assertEqual(collected.returncode, 0, collected.stderr)
+            directory = Path(collected.stdout.strip()).parent
+            return run, json.loads((directory / "files/results/classifier.json").read_text())
+
+        before, baseline = finish_and_collect(
+            "baseline-cluster", "submit", script, "--param", "TRAIN_SPLIT=balanced-v1", "--param", "SEED=7",
+        )
+        after, regressed = finish_and_collect(
+            "changed-cluster", "submit", script, "--param", "TRAIN_SPLIT=shifted-v1", "--param", "SEED=19",
+        )
+        plan = self.root / "classifier-plan.json"
+        proposed = self.run_cli("explain", before.name, after.name, "--out", plan, env=env)
+        self.assertEqual(proposed.returncode, 0, proposed.stderr)
+
+        replay, recovered = finish_and_collect(
+            "replay-cluster", "replay", after.name, "--plan", plan, "--parameter", "TRAIN_SPLIT",
+        )
+        self.assertEqual([result["accuracy"] for result in (baseline, regressed, recovered)], [1.0, 0.75, 1.0])
+        self.assertEqual(baseline["test_set_sha256"], regressed["test_set_sha256"])
+        self.assertEqual(baseline, recovered)
+        record = json.loads((replay / "submission.json").read_text())
+        self.assertEqual(record["parameters"], {"TRAIN_SPLIT": "balanced-v1", "SEED": "19"})
+        self.assertEqual(record["parameter_change"]["name"], "TRAIN_SPLIT")
 
     def test_controlled_replay_reverses_one_parameter_from_shared_receipts(self):
         env, before, before_source = self.completed_run("--param", "SEED=42", "--param", "SPLIT=v1", "--param", "FIXED=keep")
