@@ -30,8 +30,10 @@ class ModelError(Exception):
     """The hosted investigator could not produce a usable recommendation."""
 
 
-def _candidates(plan: dict) -> dict[str, dict]:
+def candidate_checks(plan: dict) -> dict[str, dict]:
     baseline = plan["recommendation"]
+    if baseline is None:
+        return {}
     choices = {baseline["kind"]: baseline}
     if baseline["kind"] in ("inspect_source_changes", "inspect_parameter_changes"):
         choices["repeat_after_run"] = repeat_run(plan["comparison"]["after"]["run_id"])
@@ -91,7 +93,7 @@ def model_request(plan: dict, model: str) -> dict:
     """Build the exact, redacted request shown in the offline preview."""
     if not model.strip():
         raise ModelError("Specify a nonempty OpenAI model name.")
-    candidates = _candidates(plan)
+    candidates = candidate_checks(plan)
     evidence = _selected_evidence(plan)
     return {
         "model": model,
@@ -190,7 +192,7 @@ def validate_recommendation(plan: dict, model: str, proposal: object) -> dict:
     kind = proposal["recommendation"]
     rationale = proposal["rationale"]
     pointers = proposal["evidence_pointers"]
-    choices = _candidates(plan)
+    choices = candidate_checks(plan)
     eligible = {item["pointer"]: item for item in plan["evidence"][:_MAX_EVIDENCE]}
     if not isinstance(kind, str) or kind not in choices:
         raise ModelError("The model selected an ineligible follow-up.")

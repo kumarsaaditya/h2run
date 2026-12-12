@@ -187,6 +187,8 @@ The request contains eligible follow-up checks and up to 32 selected evidence re
 
 h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. Plans that cite a parameter change can be used for controlled replay.
 
+The [investigator benchmark](benchmarks/README.md) scores the offline rules and optional model on the same synthetic cases.
+
 ## What a receipt contains
 
 | Area | Recorded information |
