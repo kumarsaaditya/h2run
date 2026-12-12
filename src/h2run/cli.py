@@ -13,6 +13,7 @@ from .collection import collect_outputs
 from .controlled import ReplayPlan
 from .diff import compare_runs
 from .explain import investigation_output_path, plan_investigation, save_investigation
+from .metrics import MetricError
 from .model import ModelError, ask_openai, model_request, validate_recommendation
 from .parameters import ParameterError, parse_parameters
 from .replay import prepare_replay, replay_job
@@ -110,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         help="File relative to the staged run. Repeat to collect several files.",
     )
 
+    collect.add_argument("--metrics", metavar="PATH", help="JSON output with named numeric metrics")
+
     export = commands.add_parser("export", help="Create a shareable bundle from a saved run.")
     export.add_argument("run_id", help="Run ID printed by h2run submit")
     export.add_argument("--out", type=Path, required=True, help="New bundle file")
@@ -161,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             if result.detail:
                 print(result.detail)
         elif args.command == "collect":
-            print(collect_outputs(args.run_id, args.output))
+            print(collect_outputs(args.run_id, args.output, metrics=args.metrics))
         elif args.command == "export":
             print(export_run(args.run_id, args.out))
         elif args.command == "diff":
@@ -203,7 +206,9 @@ def main(argv: list[str] | None = None) -> int:
                 _print_submission_plan(args.job_script, args.account, parameters)
             else:
                 _print_ids(*submit_job(args.job_script, args.account, parameters=parameters))
-    except (BundleError, ModelError, ParameterError, SnapshotError, SubmissionError, OSError) as error:
+    except (
+        BundleError, MetricError, ModelError, ParameterError, SnapshotError, SubmissionError, OSError,
+    ) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1
 

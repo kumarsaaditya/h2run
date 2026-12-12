@@ -9,6 +9,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from .metrics import read_metrics
 from .status import job_status
 from .submission import SubmissionError, run_directory, ssh_command
 
@@ -93,9 +94,12 @@ def _save_files(archive: Path, files: Path, paths: list[str]) -> list[dict]:
     return [recorded[name] for name in paths]
 
 
-def collect_outputs(run_id: str, outputs: list[str]) -> Path:
+def collect_outputs(run_id: str, outputs: list[str], *, metrics: str | None = None) -> Path:
     """Download a set of run outputs and publish a collection receipt."""
+    metrics_path = _output_paths([metrics])[0] if metrics is not None else None
     paths = _output_paths(outputs)
+    if metrics_path is not None and metrics_path not in paths:
+        paths.append(metrics_path)
     status = job_status(run_id)
     if status.job_id is None or status.state.split(maxsplit=1)[0] not in _FINISHED:
         raise SubmissionError(
@@ -114,6 +118,7 @@ def collect_outputs(run_id: str, outputs: list[str]) -> Path:
         _download_archive(run_id, paths, archive)
         collection = temporary / "collection"
         artifacts = _save_files(archive, collection / "files", paths)
+        values = read_metrics(collection / "files" / metrics_path) if metrics_path is not None else {}
         receipt = {
             "schema_version": 1,
             "collection_id": collection_id,
@@ -123,6 +128,8 @@ def collect_outputs(run_id: str, outputs: list[str]) -> Path:
             "exit_code": status.exit_code,
             "collected_at": datetime.now(timezone.utc).isoformat(),
             "artifacts": artifacts,
+            "metrics": values,
+            "metrics_path": metrics_path,
         }
         (collection / "collection.json").write_text(
             json.dumps(receipt, indent=2) + "\n", encoding="utf-8",

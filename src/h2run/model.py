@@ -62,6 +62,13 @@ def _selected_evidence(plan: dict) -> list[dict]:
                     observation[side] = item["size_bytes"] if item is not None else None
                 if change["before"] is not None and change["after"] is not None:
                     observation["sha256_changed"] = change["before"]["sha256"] != change["after"]["sha256"]
+            elif field.startswith("/collection/metrics/"):
+                old = change["before"]
+                new = change["after"]
+                observation["field"] = "/collection/metrics"
+                observation.update(before_present=old is not None, after_present=new is not None)
+                if old is not None and new is not None:
+                    observation["direction"] = "increased" if new > old else "decreased"
             elif field.startswith("/parameters/"):
                 observation["field"] = "/parameters"
                 for side in ("before", "after"):

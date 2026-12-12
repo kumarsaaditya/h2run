@@ -90,6 +90,16 @@ Without `--output`, h2run retrieves Slurm's default `slurm-<job-id>.out` log. Fo
 
 `collect` prints the path to `collection.json`. The receipt records the Slurm state and exit code when available, plus the size and SHA-256 checksum of every downloaded file. The files are stored in the receipt's sibling `files/` directory. Each successful collection has its own directory beneath `~/.h2run/runs/<run-id>/collections/`.
 
+### Collect named metrics
+
+Use `--metrics PATH` for a JSON result file with a top-level `metrics` object of named finite numbers. The file is collected automatically. Add `--output` for any other files to keep.
+
+```bash
+h2run collect run-a --metrics results/classifier.json
+```
+
+For example, a result file may contain `{"metrics":{"accuracy":0.75,"correct":6}}`. The collection receipt records the values and their source file. Exported receipts carry the same values so a labmate can compare them offline.
+
 ## Export a shareable receipt
 
 Create a `.h2run` bundle from a locally saved run.
@@ -102,7 +112,7 @@ Export works offline and verifies the saved source archive and job script checks
 
 | Entry | Contents |
 | --- | --- |
-| `receipt.json` | Git revision, job script path, SHA-256 hashes, Slurm job identity, and artifact metadata from the most recent collection when one exists. |
+| `receipt.json` | Git revision, job script path, SHA-256 hashes, Slurm job identity, and any named metrics and artifact metadata from the most recent collection. |
 | `source.tar.gz` | The saved source snapshot used for submission. |
 
 Output files, raw logs, local path mappings, and the original Slurm account stay with the local run. The bundle records the selected output hashes so a labmate can compare them with a replay.
@@ -147,7 +157,7 @@ h2run diff run-a run-b
 h2run diff ./smoke.h2run run-b --json
 ```
 
-The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
+The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, named metrics, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
 
 `--json` emits a versioned report with before and after run IDs, collection IDs when available, and an ordered list of changed field paths and values.
 
@@ -173,7 +183,7 @@ h2run explain run-a run-b --model MODEL_ID
 h2run explain run-a run-b --model MODEL_ID --send --out experiment.json
 ```
 
-The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter changes, it shows whether a value was present on each side. Parameter names and values stay local. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
+The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter changes, it shows whether a value was present on each side. For metric changes, it shows presence and direction. Parameter and metric names and values stay out of hosted requests. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
 
 h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. Plans that cite a parameter change can be used for controlled replay.
 

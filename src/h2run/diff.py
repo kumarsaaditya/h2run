@@ -51,6 +51,10 @@ def _artifacts(collection: dict) -> dict[str, dict]:
     return artifacts
 
 
+def _pointer_token(name: str) -> str:
+    return name.replace("~", "~0").replace("/", "~1")
+
+
 def _configuration_sha256(receipt: dict) -> str:
     configuration = {field: receipt[field] for field in (*_SOURCE_FIELDS, "parameters")}
     return sha256(json.dumps(configuration, sort_keys=True).encode("utf-8")).hexdigest()
@@ -81,11 +85,17 @@ def compare_receipts(before: dict, after: dict) -> dict:
     if before_collection is not None and after_collection is not None:
         for field in ("state", "exit_code"):
             compare(f"/collection/{field}", before_collection[field], after_collection[field])
+        before_metrics = before_collection["metrics"]
+        after_metrics = after_collection["metrics"]
+        for name in sorted(before_metrics.keys() | after_metrics.keys()):
+            compare(
+                f"/collection/metrics/{_pointer_token(name)}",
+                before_metrics.get(name), after_metrics.get(name),
+            )
         before_files = _artifacts(before_collection)
         after_files = _artifacts(after_collection)
         for path in sorted(before_files.keys() | after_files.keys()):
-            token = path.replace("~", "~0").replace("/", "~1")
-            compare(f"/collection/artifacts/{token}", before_files.get(path), after_files.get(path))
+            compare(f"/collection/artifacts/{_pointer_token(path)}", before_files.get(path), after_files.get(path))
 
     return {
         "schema_version": 1,

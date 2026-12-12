@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+from .metrics import validate_metrics
 from .parameters import validate_parameters
 from .snapshot import script_sha256, stream_sha256
 from .submission import is_run_id, load_submission_record, run_directory
@@ -98,12 +99,23 @@ def collection_receipt(latest: dict) -> dict:
             raise BundleError("The latest collection receipt has invalid artifact metadata.")
         artifacts.append({key: entry[key] for key in ("path", "size_bytes", "sha256")})
 
+    metrics = validate_metrics(latest.get("metrics", {}))
+    metrics_path = latest.get("metrics_path")
+    expected_paths = {item["path"] for item in artifacts}
+    if metrics_path is not None:
+        if not isinstance(metrics_path, str) or metrics_path not in expected_paths:
+            raise BundleError("The metric file is missing from the collection's artifacts.")
+    elif metrics:
+        raise BundleError("The collection has metrics without a recorded source file.")
+
     return {
         "collection_id": latest["collection_id"],
         "collected_at": latest["collected_at"],
         "state": state,
         "exit_code": exit_code,
         "artifacts": artifacts,
+        "metrics": metrics,
+        "metrics_path": metrics_path,
     }
 
 

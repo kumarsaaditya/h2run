@@ -319,6 +319,49 @@ print(output)
         self.assertNotEqual(default, manifest)
         self.assertEqual(json.loads(default.read_text())["artifacts"][0]["path"], "slurm-12345.out")
 
+    def test_collect_validates_metrics_and_compares_measurements_offline(self):
+        env, run, source = self.completed_run()
+        output = source / "measurements.json"
+        for document in (
+            '{"metrics":{"accuracy":true}}',
+            '{"metrics":{"accuracy":NaN}}',
+            '{"metrics":{"accuracy":1e999}}',
+            '{"metrics":{"accuracy":0.5,"accuracy":0.75}}',
+        ):
+            with self.subTest(document=document):
+                output.write_text(document)
+                result = self.run_cli("collect", run.name, "--metrics", output.name, env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(list((run / "collections").iterdir()), [])
+
+        output.write_text('{"metrics":{"eval/accuracy~holdout":0.75},"notes":"raw output"}')
+        result = self.run_cli("collect", run.name, "--output", output.name, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = self.export_for_replay(env, run)
+
+        result = self.run_cli(
+            "collect", run.name, "--output", output.name, "--metrics", output.name, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        collection = json.loads(Path(result.stdout.strip()).read_text())
+        self.assertEqual(collection["metrics_path"], output.name)
+        self.assertEqual(collection["metrics"], {"eval/accuracy~holdout": 0.75})
+        self.assertEqual([artifact["path"] for artifact in collection["artifacts"]], [output.name])
+        result = self.run_cli("diff", before, run.name, "--json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["changes"], [{
+            "path": "/collection/metrics/eval~1accuracy~0holdout", "before": None, "after": 0.75,
+        }])
+
+        exported = self.root / "with-metrics.h2run"
+        result = self.run_cli("export", run.name, "--out", exported, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with ZipFile(exported) as bundle:
+            self.assertEqual(set(bundle.namelist()), {"receipt.json", "source.tar.gz"})
+            receipt = json.loads(bundle.read("receipt.json"))
+        self.assertEqual(receipt["collection"]["metrics"], collection["metrics"])
+        self.assertEqual(receipt["collection"]["metrics_path"], output.name)
+
     def test_collect_waits_for_a_finished_job(self):
         env, run, source = self.completed_run()
         env["TEST_SQUEUE"] = f"12345|h2run-{run.name}|RUNNING"
@@ -705,7 +748,7 @@ print(output)
             )
             self.assertEqual(workload.returncode, 0, workload.stderr)
             env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
-            collected = self.run_cli("collect", run.name, "--output", "results/classifier.json", env=env)
+            collected = self.run_cli("collect", run.name, "--metrics", "results/classifier.json", env=env)
             self.assertEqual(collected.returncode, 0, collected.stderr)
             directory = Path(collected.stdout.strip()).parent
             return run, json.loads((directory / "files/results/classifier.json").read_text())
@@ -723,7 +766,14 @@ print(output)
         replay, recovered = finish_and_collect(
             "replay-cluster", "replay", after.name, "--plan", plan, "--parameter", "TRAIN_SPLIT",
         )
-        self.assertEqual([result["accuracy"] for result in (baseline, regressed, recovered)], [1.0, 0.75, 1.0])
+        scores = [result["metrics"]["accuracy"] for result in (baseline, regressed, recovered)]
+        self.assertEqual(scores, [1.0, 0.75, 1.0])
+        compared = self.run_cli("diff", before.name, after.name, "--json", env=env)
+        self.assertEqual(compared.returncode, 0, compared.stderr)
+        self.assertIn(
+            {"path": "/collection/metrics/accuracy", "before": 1.0, "after": 0.75},
+            json.loads(compared.stdout)["changes"],
+        )
         self.assertEqual(baseline["test_set_sha256"], regressed["test_set_sha256"])
         self.assertEqual(baseline, recovered)
         record = json.loads((replay / "submission.json").read_text())

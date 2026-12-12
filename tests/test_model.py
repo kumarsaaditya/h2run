@@ -26,6 +26,7 @@ class HostedInvestigationTests(unittest.TestCase):
                     "after": {"sha256": "private-output-b", "size_bytes": 8},
                 },
                 {"path": "/parameters/private-key", "before": "private-value-a", "after": "private-value-b"},
+                {"path": "/collection/metrics/private-score", "before": 0.12345, "after": 0.23456},
             ],
         }
         self.plan = plan_investigation(self.comparison)
@@ -57,15 +58,21 @@ class HostedInvestigationTests(unittest.TestCase):
         self.assertEqual(preview, model_request(self.plan, "test-model"))
         self.assertFalse(preview["store"])
         self.assertNotIn("private-", json.dumps(preview))
-        evidence = json.loads(preview["input"])["evidence"]
-        self.assertEqual(evidence[1], {
+        evidence = {item["pointer"]: item for item in json.loads(preview["input"])["evidence"]}
+        self.assertEqual(evidence["/comparison/changes/1"], {
             "pointer": "/comparison/changes/1", "field": "/collection/artifacts",
             "before": 4, "after": 8, "sha256_changed": True,
         })
-        self.assertEqual(evidence[2], {
+        self.assertEqual(evidence["/comparison/changes/2"], {
             "pointer": "/comparison/changes/2", "field": "/parameters",
             "before_present": True, "after_present": True,
         })
+        self.assertEqual(evidence["/comparison/changes/3"], {
+            "pointer": "/comparison/changes/3", "field": "/collection/metrics",
+            "before_present": True, "after_present": True, "direction": "increased",
+        })
+        self.assertNotIn("0.12345", preview["input"])
+        self.assertNotIn("0.23456", preview["input"])
 
     def test_cli_sends_once_and_saves_the_validated_recommendation(self):
         with TemporaryDirectory() as directory:

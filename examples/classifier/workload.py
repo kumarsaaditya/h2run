@@ -28,9 +28,11 @@ def classify(split: str, seed: int) -> dict:
     return {
         "schema_version": 1,
         "test_set_sha256": sha256(test_set_bytes).hexdigest(),
-        "correct": correct,
-        "examples": len(TEST_SET),
-        "accuracy": correct / len(TEST_SET),
+        "metrics": {
+            "correct": correct,
+            "examples": len(TEST_SET),
+            "accuracy": correct / len(TEST_SET),
+        },
     }
 
 

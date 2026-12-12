@@ -22,8 +22,8 @@ Use the returned h2run IDs in place of `run-a` and `run-b`. Check that both jobs
 ```bash
 h2run status run-a
 h2run status run-b
-h2run collect run-a --output results/classifier.json
-h2run collect run-b --output results/classifier.json
+h2run collect run-a --metrics results/classifier.json
+h2run collect run-b --metrics results/classifier.json
 mkdir -p .h2run
 h2run explain run-a run-b --out .h2run/classifier-plan.json
 ```
@@ -35,7 +35,7 @@ h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --par
 h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --parameter TRAIN_SPLIT
 ```
 
-After the replay finishes, collect `results/classifier.json` with its new run ID. Open each `files/results/classifier.json` beside the corresponding collection receipt. The three files should share a test-set checksum, and the replay's accuracy should return to the baseline.
+After the replay finishes, collect `results/classifier.json` with `--metrics` and its new run ID. Use `h2run diff run-a run-b` to see the accuracy drop, then compare the baseline with the replay. The three files in `files/results/classifier.json` beside their collection receipts should share a test-set checksum.
 
 ## Run the workload locally
 
