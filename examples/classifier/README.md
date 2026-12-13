@@ -35,7 +35,12 @@ h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --par
 h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --parameter TRAIN_SPLIT
 ```
 
-After the replay finishes, collect `results/classifier.json` with `--metrics` and its new run ID. Use `h2run diff run-a run-b` to see the accuracy drop, then compare the baseline with the replay. The three files in `files/results/classifier.json` beside their collection receipts should share a test-set checksum.
+After the replay finishes, collect `results/classifier.json` with `--metrics` and its new run ID. Use `h2run diff run-a run-b` to see the accuracy drop. Verify the replay's accuracy against the baseline, replacing `replay-id` with the new run ID.
+
+```bash
+h2run collect replay-id --metrics results/classifier.json
+h2run verify run-a replay-id --metric accuracy
+```
 
 ## Run the workload locally
 

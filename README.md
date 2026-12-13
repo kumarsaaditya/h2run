@@ -128,7 +128,20 @@ h2run replay ./smoke.h2run --account pi_labmate
 
 During a dry run, h2run verifies the source and job script checksums, then prints the original run ID, Git revision, and Slurm command. Replay uses the archived source and recorded parameters from the bundle and assigns a fresh run ID linked to the original. It can run from any directory.
 
-Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2. For the smoke job, collect `results/smoke.json` from each run and compare the computation checksum.
+Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2.
+
+### Verify a replay
+
+Collect the same results from each run, then use `verify` to check the recorded outputs offline. For the smoke job, collect `results/smoke.json` before exporting the original and again after the replay finishes. Replace `replay-id` with the new run ID.
+
+```bash
+h2run verify ./smoke.h2run replay-id --output results/smoke.json
+h2run verify baseline-id replay-id --metric accuracy --atol 0.01 --json
+```
+
+Use `--output` to require the same recorded SHA-256 checksum and file size. Use `--metric` to check a named result, with exact equality by default. An optional `--atol` sets the maximum absolute difference for each selected metric. You can repeat either selector. Both arguments can be saved run IDs or exported bundles.
+
+Verification exits with status 0 when both jobs completed successfully and all selected checks pass. A mismatch, missing evidence, or comparison against the same run gives status 1. The JSON report includes the collection IDs, recorded values, and the tolerance as a decimal string.
 
 ### Test one parameter change
 

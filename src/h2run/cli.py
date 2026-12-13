@@ -1,6 +1,7 @@
 """Command-line interface for h2run."""
 
 import argparse
+from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 import shlex
@@ -20,6 +21,7 @@ from .replay import prepare_replay, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
 from .submission import HOST, SubmissionError, slurm_command, submit_job
+from .verify import verify_runs
 
 
 def _print_submission_plan(job_script: Path, account: str, parameters: dict[str, str]) -> None:
@@ -65,6 +67,24 @@ def _print_comparison(report: dict) -> None:
         print(f"{path}  {before} -> {after}")
 
 
+def _print_verification(report: dict) -> None:
+    print(f"Baseline   {report['baseline']['run_id']}")
+    print(f"Candidate  {report['candidate']['run_id']}")
+    for issue in report["issues"]:
+        print(issue)
+    for check in report["checks"]:
+        name = json.dumps(check["name"])
+        status = check["status"].upper()
+        print(f"{status:8}  {check['kind']} {name}", end="")
+        if check["status"] == "missing":
+            sides = [side for side in ("baseline", "candidate") if check[side] is None]
+            print(f"  ({', '.join(sides)})", end="")
+        elif check["kind"] == "metric":
+            print(f"  {check['baseline']} -> {check['candidate']} (atol {report['absolute_tolerance']})", end="")
+        print()
+    print("Verification passed." if report["verified"] else "Verification failed.")
+
+
 def _print_investigation(plan: dict) -> None:
     print(plan["finding"])
     if plan["recommendation"] is not None:
@@ -76,6 +96,17 @@ def _print_investigation(plan: dict) -> None:
         for reference in plan["evidence"]:
             field = json.dumps(reference["field"])[1:-1]
             print(f"  {field}  ({reference['pointer']})")
+
+
+def _absolute_tolerance(value: str) -> Decimal:
+    message = "--atol must be a finite nonnegative number"
+    try:
+        tolerance = Decimal(value)
+    except InvalidOperation as error:
+        raise argparse.ArgumentTypeError(message) from error
+    if not tolerance.is_finite() or tolerance < 0:
+        raise argparse.ArgumentTypeError(message)
+    return tolerance
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,6 +161,22 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("after", help="Later run ID or .h2run file")
     diff.add_argument("--json", action="store_true", help="Print a machine-readable comparison")
 
+    verify = commands.add_parser("verify", help="Check selected recorded outcomes from two runs.")
+    verify.add_argument("baseline", help="Expected run ID or .h2run file")
+    verify.add_argument("candidate", help="Candidate run ID or .h2run file")
+    verify.add_argument(
+        "--output", action="append", default=[], metavar="PATH",
+        help="Require an exact output checksum and size match. Repeat for several outputs.",
+    )
+    verify.add_argument(
+        "--metric", action="append", default=[], metavar="NAME",
+        help="Check a recorded numeric metric. Repeat for several metrics.",
+    )
+    verify.add_argument(
+        "--atol", type=_absolute_tolerance, help="Maximum absolute difference for each metric (default 0)",
+    )
+    verify.add_argument("--json", action="store_true", help="Print a machine-readable verification report")
+
     explain = commands.add_parser("explain", help="Suggest a follow-up from recorded evidence.")
     explain.add_argument("before", help="Earlier run ID or .h2run file")
     explain.add_argument("after", help="Later run ID or .h2run file")
@@ -139,6 +186,11 @@ def main(argv: list[str] | None = None) -> int:
     explain.add_argument("--send", action="store_true", help="Send the previewed request to OpenAI")
 
     args = parser.parse_args(argv)
+    if args.command == "verify":
+        if not (args.output or args.metric):
+            verify.error("select at least one --output or --metric")
+        if args.atol is not None and not args.metric:
+            verify.error("--atol requires --metric")
     if args.command == "replay" and args.plan is None and (args.before is not None or args.parameter is not None):
         replay.error("--before and --parameter require --plan")
     if args.command == "explain":
@@ -173,6 +225,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(report, indent=2))
             else:
                 _print_comparison(report)
+        elif args.command == "verify":
+            report = verify_runs(
+                args.baseline, args.candidate, outputs=args.output, metrics=args.metric,
+                absolute_tolerance=args.atol if args.atol is not None else Decimal(0),
+            )
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                _print_verification(report)
+            return int(not report["verified"])
         elif args.command == "explain":
             path = investigation_output_path(args.out) if args.out is not None else None
             plan = plan_investigation(compare_runs(args.before, args.after))

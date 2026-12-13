@@ -780,6 +780,26 @@ print(output)
         self.assertEqual(record["parameters"], {"TRAIN_SPLIT": "balanced-v1", "SEED": "19"})
         self.assertEqual(record["parameter_change"]["name"], "TRAIN_SPLIT")
 
+        bundle = self.export_for_replay(env, before)
+        traces = {path: path.read_text() for path in self.root.glob("*-cluster/ssh.log")}
+        checks = ("--metric", "accuracy", "--output", "results/classifier.json", "--json")
+        failed = self.run_cli("verify", bundle, after.name, *checks, env=env)
+        passed = self.run_cli("verify", bundle, replay.name, *checks, env=env)
+        within_tolerance = self.run_cli(
+            "verify", bundle, after.name, "--metric", "accuracy", "--atol", "0.25", env=env,
+        )
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertEqual(within_tolerance.returncode, 0, within_tolerance.stderr)
+        self.assertIn("Verification passed.", within_tolerance.stdout)
+        self.assertFalse(json.loads(failed.stdout)["verified"])
+        report = json.loads(passed.stdout)
+        self.assertTrue(report["verified"])
+        self.assertEqual(report["baseline"]["run_id"], before.name)
+        self.assertEqual(report["candidate"]["run_id"], replay.name)
+        self.assertEqual([check["status"] for check in report["checks"]], ["match", "match"])
+        self.assertEqual({path: path.read_text() for path in traces}, traces)
+
     def test_controlled_replay_reverses_one_parameter_from_shared_receipts(self):
         env, before, before_source = self.completed_run("--param", "SEED=42", "--param", "SPLIT=v1", "--param", "FIXED=keep")
         (before_source / "score.json").write_text('{"score":1}\n')

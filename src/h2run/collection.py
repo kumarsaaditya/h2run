@@ -36,7 +36,7 @@ tar -cf - -- "$@"
 """
 
 
-def _output_paths(outputs: list[str]) -> list[str]:
+def output_paths(outputs: list[str]) -> list[str]:
     paths = []
     for output in outputs:
         path = PurePosixPath(output)
@@ -96,8 +96,8 @@ def _save_files(archive: Path, files: Path, paths: list[str]) -> list[dict]:
 
 def collect_outputs(run_id: str, outputs: list[str], *, metrics: str | None = None) -> Path:
     """Download a set of run outputs and publish a collection receipt."""
-    metrics_path = _output_paths([metrics])[0] if metrics is not None else None
-    paths = _output_paths(outputs)
+    metrics_path = output_paths([metrics])[0] if metrics is not None else None
+    paths = output_paths(outputs)
     if metrics_path is not None and metrics_path not in paths:
         paths.append(metrics_path)
     status = job_status(run_id)

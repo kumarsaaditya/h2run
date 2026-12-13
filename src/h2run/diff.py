@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from .bundle import BundleError, collection_receipt, load_run_receipt, read_bundle_receipt
+from .bundle import BundleError, load_run_receipt, read_bundle_receipt, receipt_collection
 from .submission import is_run_id
 
 
@@ -32,23 +32,11 @@ def _submission_state(receipt: dict) -> str:
     return submission["state"]
 
 
-def _collection(receipt: dict) -> dict | None:
-    collection = receipt.get("collection")
-    if collection is None:
-        return None
-    if not isinstance(collection, dict):
-        raise BundleError("A run receipt has an invalid collection.")
-    return collection_receipt(collection)
-
-
 def _artifacts(collection: dict) -> dict[str, dict]:
-    artifacts = {
+    return {
         item["path"]: {"size_bytes": item["size_bytes"], "sha256": item["sha256"]}
         for item in collection["artifacts"]
     }
-    if len(artifacts) != len(collection["artifacts"]):
-        raise BundleError("A collection lists an artifact path more than once.")
-    return artifacts
 
 
 def _pointer_token(name: str) -> str:
@@ -66,8 +54,8 @@ def compare_runs(before_reference: str, after_reference: str) -> dict:
 
 
 def compare_receipts(before: dict, after: dict) -> dict:
-    before_collection = _collection(before)
-    after_collection = _collection(after)
+    before_collection = receipt_collection(before)
+    after_collection = receipt_collection(after)
     changes = []
 
     def compare(path: str, old: object, new: object) -> None:

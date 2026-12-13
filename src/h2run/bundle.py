@@ -88,6 +88,7 @@ def collection_receipt(latest: dict) -> dict:
         raise BundleError("The latest collection receipt is invalid.")
 
     artifacts = []
+    paths = set()
     for entry in entries:
         if (
             not isinstance(entry, dict)
@@ -97,13 +98,15 @@ def collection_receipt(latest: dict) -> dict:
             or not _matches(entry.get("sha256"), r"[a-f0-9]{64}")
         ):
             raise BundleError("The latest collection receipt has invalid artifact metadata.")
+        if entry["path"] in paths:
+            raise BundleError("A collection lists an artifact path more than once.")
+        paths.add(entry["path"])
         artifacts.append({key: entry[key] for key in ("path", "size_bytes", "sha256")})
 
     metrics = validate_metrics(latest.get("metrics", {}))
     metrics_path = latest.get("metrics_path")
-    expected_paths = {item["path"] for item in artifacts}
     if metrics_path is not None:
-        if not isinstance(metrics_path, str) or metrics_path not in expected_paths:
+        if not isinstance(metrics_path, str) or metrics_path not in paths:
             raise BundleError("The metric file is missing from the collection's artifacts.")
     elif metrics:
         raise BundleError("The collection has metrics without a recorded source file.")
@@ -117,6 +120,15 @@ def collection_receipt(latest: dict) -> dict:
         "metrics": metrics,
         "metrics_path": metrics_path,
     }
+
+
+def receipt_collection(receipt: dict) -> dict | None:
+    collection = receipt.get("collection")
+    if collection is None:
+        return None
+    if not isinstance(collection, dict):
+        raise BundleError("A run receipt has an invalid collection.")
+    return collection_receipt(collection)
 
 
 def source_receipt(source: dict) -> dict:
