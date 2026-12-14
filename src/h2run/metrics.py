@@ -1,8 +1,9 @@
 """Validate numeric measurements attached to a run."""
 
-import json
 from math import isfinite
 from pathlib import Path
+
+from .metadata import read_metadata_field
 
 
 class MetricError(Exception):
@@ -21,18 +22,9 @@ def validate_metrics(values: object) -> dict[str, int | float]:
     return values
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise MetricError("The metric file contains duplicate JSON keys.")
-    return result
-
-
 def read_metrics(path: Path) -> dict[str, int | float]:
     try:
-        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        values = read_metadata_field(path, "metrics")
     except ValueError as error:
-        raise MetricError("The requested metric file is not valid JSON.") from error
-    if not isinstance(document, dict) or "metrics" not in document:
-        raise MetricError("The metric file must contain a metrics object.")
-    return validate_metrics(document["metrics"])
+        raise MetricError(f"The metric file {error}.") from error
+    return validate_metrics(values)

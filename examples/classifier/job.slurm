@@ -12,7 +12,7 @@ workload=examples/classifier/workload.py
 if [[ ! -f "$workload" ]]; then
     workload=workload.py
 fi
-arguments=(--output results/classifier.json)
+arguments=(--output results/classifier.json --runtime-output results/runtime.json)
 if [[ -f ../parameters.json ]]; then
     arguments+=(--parameters ../parameters.json)
 fi

@@ -24,6 +24,8 @@ def plan_investigation(report: dict) -> dict:
     source = []
     parameters = []
     inputs = []
+    runtime = []
+    runtime_gaps = []
     results = []
     gaps = []
     for index, change in enumerate(report["changes"]):
@@ -35,6 +37,11 @@ def plan_investigation(report: dict) -> dict:
             parameters.append(reference)
         elif path.startswith("/inputs/"):
             inputs.append(reference)
+        elif path.startswith("/collection/runtime/"):
+            versions = runtime_gaps if change["before"] is None or change["after"] is None else runtime
+            versions.append(reference)
+        elif path.startswith("/collection/runtime_artifacts/"):
+            continue
         elif path.startswith("/collection/"):
             if change["before"] is None or change["after"] is None:
                 gaps.append(reference)
@@ -64,7 +71,7 @@ def plan_investigation(report: dict) -> dict:
                 "Test that change while holding the inputs and runtime fixed."
             ),
         }
-        evidence = source + results + parameters + inputs
+        evidence = source + results + parameters + inputs + runtime + runtime_gaps
     elif results and inputs:
         finding = "The recorded inputs and at least one comparable outcome changed."
         recommendation = {
@@ -74,7 +81,17 @@ def plan_investigation(report: dict) -> dict:
                 "Compare their recorded checksums and test with a known input version."
             ),
         }
-        evidence = results[:1] + inputs + results[1:] + parameters
+        evidence = results[:1] + inputs + results[1:] + parameters + runtime + runtime_gaps
+    elif results and runtime:
+        finding = "The recorded runtime and at least one comparable outcome changed."
+        recommendation = {
+            "kind": "inspect_runtime_changes",
+            "description": (
+                "Try the earlier software versions with the same inputs and parameters. "
+                "Collect the same outputs to see whether the outcome changes."
+            ),
+        }
+        evidence = results[:1] + runtime + results[1:] + parameters
     elif results and parameters:
         finding = "Experiment parameters and at least one comparable outcome changed with the same recorded source."
         recommendation = {
@@ -85,11 +102,11 @@ def plan_investigation(report: dict) -> dict:
                 "Keep the other parameters and runtime fixed and collect the same outputs."
             ),
         }
-        evidence = results[:1] + parameters + results[1:]
+        evidence = results[:1] + parameters + results[1:] + runtime_gaps
     elif results:
         finding = "At least one comparable outcome changed with the same recorded source and parameters."
         recommendation = repeat_run(after_run)
-        evidence = results
+        evidence = results + runtime_gaps
     elif gaps:
         finding = "The receipts contain different sets of recorded results."
         recommendation = {
@@ -102,7 +119,7 @@ def plan_investigation(report: dict) -> dict:
     else:
         finding = "The comparable recorded outcomes show no changes."
         recommendation = None
-        evidence = source + parameters + inputs
+        evidence = source + parameters + inputs + runtime + runtime_gaps
 
     return {
         "schema_version": 1,

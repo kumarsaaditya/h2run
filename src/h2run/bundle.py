@@ -10,6 +10,7 @@ from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
 from .inputs import validate_input_digests
+from .metadata import validate_runtime
 from .metrics import validate_metrics
 from .parameters import validate_parameters
 from .snapshot import script_sha256, stream_sha256
@@ -112,7 +113,7 @@ def collection_receipt(latest: dict) -> dict:
     elif metrics:
         raise BundleError("The collection has metrics without a recorded source file.")
 
-    return {
+    collection = {
         "collection_id": latest["collection_id"],
         "collected_at": latest["collected_at"],
         "state": state,
@@ -121,6 +122,13 @@ def collection_receipt(latest: dict) -> dict:
         "metrics": metrics,
         "metrics_path": metrics_path,
     }
+    if "runtime" in latest or "runtime_path" in latest:
+        runtime_path = latest.get("runtime_path")
+        if not isinstance(runtime_path, str) or runtime_path not in paths:
+            raise BundleError("The runtime file is missing from the collection's artifacts.")
+        collection["runtime"] = validate_runtime(latest.get("runtime"))
+        collection["runtime_path"] = runtime_path
+    return collection
 
 
 def receipt_collection(receipt: dict) -> dict | None:

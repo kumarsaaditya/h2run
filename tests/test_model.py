@@ -79,6 +79,30 @@ class HostedInvestigationTests(unittest.TestCase):
         self.assertNotIn("0.12345", preview["input"])
         self.assertNotIn("0.23456", preview["input"])
 
+    def test_runtime_recommendations_redact_versions_and_require_outcome_evidence(self):
+        comparison = {
+            **self.comparison,
+            "changes": [
+                {"path": "/collection/runtime/private-library", "before": "private-v1", "after": "private-v2"},
+                {"path": "/collection/metrics/accuracy", "before": 1.0, "after": 0.75},
+            ],
+        }
+        plan = plan_investigation(comparison)
+        payload = model_request(plan, "test-model")
+        self.assertNotIn("private-", json.dumps(payload))
+        self.assertIn({"pointer": "/comparison/changes/0", "field": "/collection/runtime",
+                       "before_present": True, "after_present": True}, json.loads(payload["input"])["evidence"])
+        proposal = {
+            "recommendation": "inspect_runtime_changes",
+            "rationale": "Recheck the measured outcome under the earlier version.",
+            "evidence_pointers": ["/comparison/changes/0"],
+        }
+        with self.assertRaisesRegex(ModelError, "does not support"):
+            validate_recommendation(plan, "test-model", proposal)
+        proposal["evidence_pointers"].append("/comparison/changes/1")
+        validated = validate_recommendation(plan, "test-model", proposal)
+        self.assertEqual(validated["recommendation"]["kind"], "inspect_runtime_changes")
+
     def test_cli_sends_once_and_saves_the_validated_recommendation(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "experiment.json"

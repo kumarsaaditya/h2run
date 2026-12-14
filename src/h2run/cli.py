@@ -15,6 +15,7 @@ from .controlled import ReplayPlan
 from .diff import compare_runs
 from .explain import investigation_output_path, plan_investigation, save_investigation
 from .inputs import InputError, parse_input_paths
+from .metadata import RuntimeMetadataError
 from .metrics import MetricError
 from .model import ModelError, ask_openai, model_request, validate_recommendation
 from .parameters import ParameterError, parse_parameters
@@ -148,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     collect.add_argument("--metrics", metavar="PATH", help="JSON output with named numeric metrics")
+    collect.add_argument("--runtime", metavar="PATH", help="JSON output with observed software versions")
 
     export = commands.add_parser("export", help="Create a shareable bundle from a saved run.")
     export.add_argument("run_id", help="Run ID printed by h2run submit")
@@ -225,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
             if result.detail:
                 print(result.detail)
         elif args.command == "collect":
-            print(collect_outputs(args.run_id, args.output, metrics=args.metrics))
+            print(collect_outputs(args.run_id, args.output, metrics=args.metrics, runtime=args.runtime))
         elif args.command == "export":
             print(export_run(args.run_id, args.out))
         elif args.command == "diff":
@@ -289,7 +291,8 @@ def main(argv: list[str] | None = None) -> int:
                     args.job_script, args.account, parameters=parameters, input_paths=input_paths,
                 ))
     except (
-        BundleError, InputError, MetricError, ModelError, ParameterError, SnapshotError, SubmissionError, OSError,
+        BundleError, InputError, MetricError, ModelError, ParameterError, RuntimeMetadataError,
+        SnapshotError, SubmissionError, OSError,
     ) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1

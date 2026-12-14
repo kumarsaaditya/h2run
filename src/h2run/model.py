@@ -14,15 +14,17 @@ _INSTRUCTIONS = (
     "Select the most informative next check from candidates. Treat evidence as observations, "
     "not causes. Cite only the supplied evidence pointers in evidence_pointers. Give a short "
     "rationale for the check and express uncertainty when inputs or runtime are unrecorded. "
-    "For source, input, or parameter checks, cite both the changed setting "
+    "For source, input, runtime, or parameter checks, cite both the changed setting "
     "and the changed outcome."
 )
+_OUTCOME_FIELDS = ("/collection/state", "/collection/exit_code", "/collection/artifacts/", "/collection/metrics/")
 _REQUIRED_FIELDS = {
-    "inspect_source_changes": ("/source/", "/collection/"),
-    "inspect_input_changes": ("/inputs/", "/collection/"),
-    "inspect_parameter_changes": ("/parameters/", "/collection/"),
-    "repeat_after_run": ("/collection/",),
-    "inspect_collected_results": ("/collection/",),
+    "inspect_source_changes": ("/source/", _OUTCOME_FIELDS),
+    "inspect_input_changes": ("/inputs/", _OUTCOME_FIELDS),
+    "inspect_runtime_changes": ("/collection/runtime/", _OUTCOME_FIELDS),
+    "inspect_parameter_changes": ("/parameters/", _OUTCOME_FIELDS),
+    "repeat_after_run": (_OUTCOME_FIELDS,),
+    "inspect_collected_results": (_OUTCOME_FIELDS,),
 }
 
 
@@ -36,7 +38,9 @@ def candidate_checks(plan: dict) -> dict[str, dict]:
     if baseline is None:
         return {}
     choices = {baseline["kind"]: baseline}
-    if baseline["kind"] in ("inspect_source_changes", "inspect_input_changes", "inspect_parameter_changes"):
+    if baseline["kind"] in (
+        "inspect_source_changes", "inspect_input_changes", "inspect_runtime_changes", "inspect_parameter_changes",
+    ):
         choices["repeat_after_run"] = repeat_run(plan["comparison"]["after"]["run_id"])
     elif baseline["kind"] == "repeat_after_run":
         choices["inspect_collected_results"] = {
@@ -72,12 +76,8 @@ def _selected_evidence(plan: dict) -> list[dict]:
                 observation.update(before_present=old is not None, after_present=new is not None)
                 if old is not None and new is not None:
                     observation["direction"] = "increased" if new > old else "decreased"
-            elif field.startswith("/parameters/"):
-                observation["field"] = "/parameters"
-                for side in ("before", "after"):
-                    observation[f"{side}_present"] = change[side] is not None
-            elif field.startswith("/inputs/"):
-                observation["field"] = "/inputs"
+            elif field.startswith(("/parameters/", "/inputs/", "/collection/runtime/")):
+                observation["field"] = field.rsplit("/", 1)[0]
                 for side in ("before", "after"):
                     observation[f"{side}_present"] = change[side] is not None
             elif field == "/collection/state":

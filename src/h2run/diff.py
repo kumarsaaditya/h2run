@@ -79,17 +79,20 @@ def compare_receipts(before: dict, after: dict) -> dict:
     if before_collection is not None and after_collection is not None:
         for field in ("state", "exit_code"):
             compare(f"/collection/{field}", before_collection[field], after_collection[field])
-        before_metrics = before_collection["metrics"]
-        after_metrics = after_collection["metrics"]
-        for name in sorted(before_metrics.keys() | after_metrics.keys()):
-            compare(
-                f"/collection/metrics/{_pointer_token(name)}",
-                before_metrics.get(name), after_metrics.get(name),
-            )
+        for field in ("metrics", "runtime"):
+            before_values = before_collection.get(field, {})
+            after_values = after_collection.get(field, {})
+            for name in sorted(before_values.keys() | after_values.keys()):
+                compare(
+                    f"/collection/{field}/{_pointer_token(name)}",
+                    before_values.get(name), after_values.get(name),
+                )
         before_files = _artifacts(before_collection)
         after_files = _artifacts(after_collection)
+        runtime_paths = {before_collection.get("runtime_path"), after_collection.get("runtime_path")}
         for path in sorted(before_files.keys() | after_files.keys()):
-            compare(f"/collection/artifacts/{_pointer_token(path)}", before_files.get(path), after_files.get(path))
+            field = "runtime_artifacts" if path in runtime_paths else "artifacts"
+            compare(f"/collection/{field}/{_pointer_token(path)}", before_files.get(path), after_files.get(path))
 
     return {
         "schema_version": 1,

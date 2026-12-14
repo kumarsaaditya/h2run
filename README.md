@@ -118,6 +118,16 @@ h2run collect run-a --metrics results/classifier.json
 
 For example, a result file may contain `{"metrics":{"accuracy":0.75,"correct":6}}`. The collection receipt records the values and their source file. Exported receipts carry the same values so a labmate can compare them offline.
 
+### Record software versions
+
+Have your workload write a JSON file with a `runtime` object such as `{"runtime":{"python":"3.11.8","numpy":"2.0.0"}}`. The classifier writes the Python version and implementation from inside the job. Collect the file alongside the results.
+
+```bash
+h2run collect run-a --metrics results/classifier.json --runtime results/runtime.json
+```
+
+Use version strings you can share, since they appear in exported receipts. `h2run diff` reports which versions changed. If a version and an outcome both changed, `h2run explain` can suggest retesting with the earlier version. Replays use the software available to the job on Hoffman2.
+
 ## Export a shareable receipt
 
 Create a `.h2run` bundle from a locally saved run.
@@ -130,7 +140,7 @@ Export works offline and verifies the saved source archive and job script checks
 
 | Entry | Contents |
 | --- | --- |
-| `receipt.json` | Git revision, job script path, SHA-256 hashes, declared input fingerprints, Slurm job identity, and any named metrics and artifact metadata from the most recent collection. |
+| `receipt.json` | Git revision, job script path, SHA-256 hashes, declared input fingerprints, Slurm job identity, and any named metrics, software versions, and artifact metadata from the most recent collection. |
 | `source.tar.gz` | The saved source snapshot used for submission. |
 
 Output files, raw logs, local path mappings, and the original Slurm account stay with the local run. The bundle records the selected output hashes so a labmate can compare them with a replay.
@@ -188,7 +198,7 @@ h2run diff run-a run-b
 h2run diff ./smoke.h2run run-b --json
 ```
 
-The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, declared inputs, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, named metrics, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
+The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, declared inputs, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, named metrics, software versions, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
 
 `--json` emits a versioned report with before and after run IDs, collection IDs when available, and an ordered list of changed field paths and values.
 
@@ -201,7 +211,7 @@ h2run explain run-a run-b
 h2run explain ./smoke.h2run run-b --out experiment.json
 ```
 
-By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and declared inputs changed, it suggests checking the input versions. When the source and declared inputs match, a recorded parameter change can lead to a one-parameter replay. A changed outcome with the same recorded configuration warrants repeating the later run with the same inputs and runtime.
+By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. When an outcome changed, it checks for changes in source, declared inputs, observed software versions, and parameters. A parameter change can lead to a one-parameter replay. If the comparable configuration matches, the investigator suggests repeating the later run with the same inputs and runtime.
 
 `--out` saves a versioned investigation plan with the complete comparison and evidence pointers.
 
@@ -214,7 +224,7 @@ h2run explain run-a run-b --model MODEL_ID
 h2run explain run-a run-b --model MODEL_ID --send --out experiment.json
 ```
 
-The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter changes, it shows whether a value was present on each side. For metric changes, it shows presence and direction. Parameter and metric names and values stay out of hosted requests. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
+The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter, input, and software version changes, it shows whether a value was present on each side. For metric changes, it shows presence and direction. Names and values for those fields stay out of hosted requests. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
 
 h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. Plans that cite a parameter change can be used for controlled replay.
 
@@ -227,7 +237,7 @@ The [investigator benchmark](benchmarks/README.md) scores the offline rules and 
 | Run identity | Receipt schema version, h2run and Slurm job IDs, timestamps, and parent run ID for a replay. |
 | Source and job script | Git commit, source archive checksum, job script path and checksum, and declared arguments. |
 | Inputs and settings | Named parameters such as random seeds, plus SHA-256 fingerprints for declared external files. |
-| Resources and runtime | Requested CPU, memory, wall time, and accelerators, plus the dependency lock and observed runtime versions when available. |
+| Resources and runtime | Archived Slurm directives and any committed lockfile, plus workload-reported software versions when collected. |
 | Results | Job state, exit status, named metrics, and checksums for declared outputs. |
 
 For deterministic workloads, verify a replay with a named output checksum. For stochastic workloads, compare the declared metric using the experiment's chosen tolerance and seeds.

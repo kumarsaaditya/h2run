@@ -5,6 +5,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+from platform import python_implementation, python_version
 from random import Random
 from statistics import mean
 
@@ -40,6 +41,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parameters", type=Path, help="h2run parameter JSON")
     parser.add_argument("--output", type=Path, required=True, help="Destination for the result JSON")
+    parser.add_argument("--runtime-output", type=Path, help="Destination for observed software versions")
     args = parser.parse_args()
 
     try:
@@ -59,6 +61,10 @@ def main() -> None:
     result = json.dumps(classify(split, seed), indent=2)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(result + "\n", encoding="utf-8")
+    if args.runtime_output is not None:
+        versions = {"runtime": {"python": python_version(), "python_implementation": python_implementation()}}
+        args.runtime_output.parent.mkdir(parents=True, exist_ok=True)
+        args.runtime_output.write_text(json.dumps(versions, indent=2) + "\n", encoding="utf-8")
     print(result)
 
 

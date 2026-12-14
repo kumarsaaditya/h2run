@@ -425,6 +425,55 @@ print(output)
         self.assertEqual(receipt["collection"]["metrics"], collection["metrics"])
         self.assertEqual(receipt["collection"]["metrics_path"], output.name)
 
+    def test_collect_validates_runtime_and_compares_versions_offline(self):
+        env, run, source = self.completed_run()
+        runtime = source / "runtime.json"
+        result = source / "result.json"
+        collect = ("collect", run.name, "--metrics", result.name, "--runtime", runtime.name)
+        result.write_text('{"metrics":{"accuracy":0.95}}')
+        for invalid in ('{"runtime":{"python":3}}', '{"runtime":{"python":"3.10","python":"3.11"}}'):
+            with self.subTest(document=invalid):
+                runtime.write_text(invalid)
+                outcome = self.run_cli(*collect, env=env)
+                self.assertEqual(outcome.returncode, 1)
+                self.assertEqual(list((run / "collections").iterdir()), [])
+
+        versions = {"library/name~variant": "1.26"}
+        runtime.write_text(json.dumps({"runtime": versions}))
+        captured = self.run_cli(*collect, env=env)
+        self.assertEqual(captured.returncode, 0, captured.stderr)
+        collection = json.loads(Path(captured.stdout.strip()).read_text())
+        self.assertEqual(collection["runtime"], versions)
+        self.assertEqual(collection["runtime_path"], runtime.name)
+        bundle = self.export_for_replay(env, run)
+        with ZipFile(bundle) as archived:
+            self.assertEqual(json.loads(archived.read("receipt.json"))["collection"]["runtime"], versions)
+
+        runtime.write_text('{"runtime":{"library/name~variant":"2.0"}}')
+        changed = self.run_cli(*collect, env=env)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        ssh_log = source.parents[3] / "ssh.log"
+        calls = ssh_log.read_text()
+        compared = self.run_cli("diff", bundle, run.name, "--json", env=env)
+        self.assertEqual(compared.returncode, 0, compared.stderr)
+        self.assertIn({
+            "path": "/collection/runtime/library~1name~0variant", "before": "1.26", "after": "2.0",
+        }, json.loads(compared.stdout)["changes"])
+        unchanged = self.run_cli("explain", bundle, run.name, env=env)
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertIn("The comparable recorded outcomes show no changes.", unchanged.stdout)
+        self.assertEqual(ssh_log.read_text(), calls)
+
+        result.write_text('{"metrics":{"accuracy":0.75}}')
+        changed = self.run_cli(*collect, env=env)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        calls = ssh_log.read_text()
+        path = self.root / "runtime-plan.json"
+        explained = self.run_cli("explain", bundle, run.name, "--out", path, env=env)
+        self.assertEqual(explained.returncode, 0, explained.stderr)
+        self.assertEqual(json.loads(path.read_text())["recommendation"]["kind"], "inspect_runtime_changes")
+        self.assertEqual(ssh_log.read_text(), calls)
+
     def test_collect_waits_for_a_finished_job(self):
         env, run, source = self.completed_run()
         env["TEST_SQUEUE"] = f"12345|h2run-{run.name}|RUNNING"
@@ -811,9 +860,14 @@ print(output)
             )
             self.assertEqual(workload.returncode, 0, workload.stderr)
             env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
-            collected = self.run_cli("collect", run.name, "--metrics", "results/classifier.json", env=env)
+            collected = self.run_cli(
+                "collect", run.name, "--metrics", "results/classifier.json",
+                "--runtime", "results/runtime.json", env=env,
+            )
             self.assertEqual(collected.returncode, 0, collected.stderr)
             directory = Path(collected.stdout.strip()).parent
+            collection = json.loads((directory / "collection.json").read_text())
+            self.assertRegex(collection["runtime"]["python"], r"^\d+\.\d+\.\d+$")
             return run, json.loads((directory / "files/results/classifier.json").read_text())
 
         before, baseline = finish_and_collect(
