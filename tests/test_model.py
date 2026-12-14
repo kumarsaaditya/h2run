@@ -27,6 +27,7 @@ class HostedInvestigationTests(unittest.TestCase):
                 },
                 {"path": "/parameters/private-key", "before": "private-value-a", "after": "private-value-b"},
                 {"path": "/collection/metrics/private-score", "before": 0.12345, "after": 0.23456},
+                {"path": "/inputs/private-dataset", "before": "private-input-a", "after": "private-input-b"},
             ],
         }
         self.plan = plan_investigation(self.comparison)
@@ -70,6 +71,10 @@ class HostedInvestigationTests(unittest.TestCase):
         self.assertEqual(evidence["/comparison/changes/3"], {
             "pointer": "/comparison/changes/3", "field": "/collection/metrics",
             "before_present": True, "after_present": True, "direction": "increased",
+        })
+        self.assertEqual(evidence["/comparison/changes/4"], {
+            "pointer": "/comparison/changes/4", "field": "/inputs",
+            "before_present": True, "after_present": True,
         })
         self.assertNotIn("0.12345", preview["input"])
         self.assertNotIn("0.23456", preview["input"])

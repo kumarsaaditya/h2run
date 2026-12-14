@@ -23,6 +23,7 @@ def plan_investigation(report: dict) -> dict:
     """Build a deterministic investigation from a versioned comparison."""
     source = []
     parameters = []
+    inputs = []
     results = []
     gaps = []
     for index, change in enumerate(report["changes"]):
@@ -32,6 +33,8 @@ def plan_investigation(report: dict) -> dict:
             source.append(reference)
         elif path.startswith("/parameters/"):
             parameters.append(reference)
+        elif path.startswith("/inputs/"):
+            inputs.append(reference)
         elif path.startswith("/collection/"):
             if change["before"] is None or change["after"] is None:
                 gaps.append(reference)
@@ -61,7 +64,17 @@ def plan_investigation(report: dict) -> dict:
                 "Test that change while holding the inputs and runtime fixed."
             ),
         }
-        evidence = source + results + parameters
+        evidence = source + results + parameters + inputs
+    elif results and inputs:
+        finding = "The recorded inputs and at least one comparable outcome changed."
+        recommendation = {
+            "kind": "inspect_input_changes",
+            "description": (
+                "Check whether the same input names identify the expected files. "
+                "Compare their recorded checksums and test with a known input version."
+            ),
+        }
+        evidence = results[:1] + inputs + results[1:] + parameters
     elif results and parameters:
         finding = "Experiment parameters and at least one comparable outcome changed with the same recorded source."
         recommendation = {
@@ -89,7 +102,7 @@ def plan_investigation(report: dict) -> dict:
     else:
         finding = "The comparable recorded outcomes show no changes."
         recommendation = None
-        evidence = source + parameters
+        evidence = source + parameters + inputs
 
     return {
         "schema_version": 1,

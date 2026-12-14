@@ -26,6 +26,21 @@ cd "$run_dir"
 cat > source.tar.gz
 printf '%s  source.tar.gz\n' "$2" | sha256sum -c -
 printf '%s\n' "$3" > parameters.json
+printf '%s\n' "$4" > inputs.json
+shift 4
+while [ "$#" -gt 0 ]; do
+    if [ ! -f "$2" ] || ! digest=$(sha256sum < "$2"); then
+        printf 'Cannot read input %s as a regular file.\n' "$1" >&2
+        exit 1
+    fi
+    digest=${digest%% *}
+    if [ -n "$3" ] && [ "$digest" != "$3" ]; then
+        printf 'SHA-256 mismatch for input %s.\n' "$1" >&2
+        exit 1
+    fi
+    printf 'H2RUN_INPUT_SHA256=%s:%s\n' "$1" "$digest"
+    shift 3
+done
 mkdir source
 tar -xzf source.tar.gz -C source
 """
@@ -44,6 +59,9 @@ printf 'H2RUN_JOB_ID=%s\n' "$job_id"
 """
 
 _JOB_ACKNOWLEDGMENT = re.compile(r"^H2RUN_JOB_ID=([0-9]+)(?:;([a-zA-Z0-9_.-]+))?$", re.MULTILINE)
+_INPUT_ACKNOWLEDGMENT = re.compile(
+    r"^H2RUN_INPUT_SHA256=([A-Za-z_][A-Za-z0-9_.-]*):([0-9a-f]{64})$", re.MULTILINE,
+)
 
 
 class SubmissionError(Exception):
@@ -132,19 +150,23 @@ def allocate_run_directory() -> Path:
 
 def submit_job(
     job_script: Path, account: str, *, parameters: dict[str, str] | None = None,
+    input_paths: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Submit a committed job and return its h2run and Slurm job IDs."""
     directory = allocate_run_directory()
     create_snapshot(job_script, directory)
-    return submit_snapshot(directory, account, parameters=parameters)
+    return submit_snapshot(directory, account, parameters=parameters, input_paths=input_paths)
 
 
 def submit_snapshot(
     directory: Path, account: str, *, parent_run_id: str | None = None,
     parameters: dict[str, str] | None = None, parameter_change: dict | None = None,
+    input_paths: dict[str, str] | None = None, expected_inputs: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Stage a prepared snapshot and submit its job."""
     parameters = validate_parameters(parameters) if parameters is not None else {}
+    input_paths = input_paths or {}
+    expected_inputs = expected_inputs or {}
     run_id = directory.name
     receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
 
@@ -164,16 +186,32 @@ def submit_snapshot(
         record["parent_run_id"] = parent_run_id
     if parameter_change is not None:
         record["parameter_change"] = parameter_change
+    if input_paths:
+        record["input_sha256"] = None
     save_submission_record(record_path, record)
 
     try:
+        input_arguments = [
+            value
+            for name, path in sorted(input_paths.items())
+            for value in (name, path, expected_inputs.get(name, ""))
+        ]
         with (directory / "source.tar.gz").open("rb") as source:
             staged = run_ssh(
                 _STAGE, run_id, receipt["source_sha256"],
-                json.dumps(parameters, sort_keys=True), stdin=source,
+                json.dumps(parameters, sort_keys=True), json.dumps(input_paths, sort_keys=True),
+                *input_arguments, stdin=source,
             )
         if staged.returncode:
             raise SubmissionError(ssh_error(staged))
+        acknowledged_inputs = _INPUT_ACKNOWLEDGMENT.findall(staged.stdout)
+        digests = dict(acknowledged_inputs)
+        if len(acknowledged_inputs) != len(input_paths) or digests.keys() != input_paths.keys():
+            raise SubmissionError("The cluster did not return the checksums for the declared inputs.")
+        if expected_inputs and digests != expected_inputs:
+            raise SubmissionError("The cluster returned input checksums that differ from the receipt.")
+        if digests:
+            record["input_sha256"] = digests
     except (OSError, SubmissionError) as error:
         record["state"] = "staging_failed"
         save_submission_record(record_path, record)

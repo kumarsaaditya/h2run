@@ -14,6 +14,7 @@ from .collection import collect_outputs
 from .controlled import ReplayPlan
 from .diff import compare_runs
 from .explain import investigation_output_path, plan_investigation, save_investigation
+from .inputs import InputError, parse_input_paths
 from .metrics import MetricError
 from .model import ModelError, ask_openai, model_request, validate_recommendation
 from .parameters import ParameterError, parse_parameters
@@ -131,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         "--param", action="append", default=[], metavar="NAME=VALUE",
         help="Record a named setting. Repeat to supply several settings.",
     )
+    submit.add_argument(
+        "--input", action="append", default=[], metavar="NAME=PATH",
+        help="Fingerprint a file at an absolute Hoffman2 path. Repeat for multiple files.",
+    )
 
     status = commands.add_parser("status", help="Look up a submitted Hoffman2 run.")
     status.add_argument("run_id", help="Run ID printed by h2run submit")
@@ -155,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("--plan", type=Path, help="Saved investigation plan for a one-parameter replay")
     replay.add_argument("--before", help="Earlier run ID or .h2run bundle for the plan")
     replay.add_argument("--parameter", help="Choose a cited parameter when several changes are available")
+    replay.add_argument(
+        "--input", action="append", default=[], metavar="NAME=PATH",
+        help="Map an original input name to an absolute Hoffman2 path.",
+    )
 
     diff = commands.add_parser("diff", help="Compare two saved runs or bundle receipts offline.")
     diff.add_argument("before", help="Earlier run ID or .h2run file")
@@ -249,10 +258,13 @@ def main(argv: list[str] | None = None) -> int:
             if output is not None:
                 print(f"Plan  {output}")
         elif args.command == "replay":
+            input_paths = parse_input_paths(args.input)
             plan = ReplayPlan(args.plan, args.before, args.parameter) if args.plan is not None else None
             if args.dry_run:
                 with TemporaryDirectory(prefix="h2run-replay-") as directory:
-                    prepared = prepare_replay(args.run, Path(directory) / "snapshot", plan=plan)
+                    prepared = prepare_replay(
+                        args.run, Path(directory) / "snapshot", plan=plan, input_paths=input_paths,
+                    )
                 print(f"Parent run ID    {prepared.parent_run_id}")
                 if prepared.parameter_change is not None:
                     change = prepared.parameter_change
@@ -260,16 +272,24 @@ def main(argv: list[str] | None = None) -> int:
                     after = json.dumps(change["after"])
                     print(f"Parameter change {change['name']} {before} -> {after}")
                 _print_snapshot_plan(prepared.receipt, args.account, prepared.parameters)
+                if input_paths:
+                    print(f"Input paths      {json.dumps(input_paths, sort_keys=True)}")
+                    print(f"Expected SHA-256 {json.dumps(prepared.input_sha256, sort_keys=True)}")
             else:
-                _print_ids(*replay_job(args.run, args.account, plan=plan))
+                _print_ids(*replay_job(args.run, args.account, plan=plan, input_paths=input_paths))
         else:
             parameters = parse_parameters(args.param)
+            input_paths = parse_input_paths(args.input)
             if args.dry_run:
                 _print_submission_plan(args.job_script, args.account, parameters)
+                if input_paths:
+                    print(f"Input paths      {json.dumps(input_paths, sort_keys=True)}")
             else:
-                _print_ids(*submit_job(args.job_script, args.account, parameters=parameters))
+                _print_ids(*submit_job(
+                    args.job_script, args.account, parameters=parameters, input_paths=input_paths,
+                ))
     except (
-        BundleError, MetricError, ModelError, ParameterError, SnapshotError, SubmissionError, OSError,
+        BundleError, InputError, MetricError, ModelError, ParameterError, SnapshotError, SubmissionError, OSError,
     ) as error:
         print(f"h2run: {error}", file=sys.stderr)
         return 1

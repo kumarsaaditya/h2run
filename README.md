@@ -70,6 +70,24 @@ seed = int(settings.get("SEED", "42"))
 
 Use parameters for shareable configuration values. They appear in local receipts and exported bundles. Use your existing credential mechanism for secrets.
 
+### Pin external input files
+
+Declare small, versioned files already on Hoffman2 with a separate `--input NAME=PATH` for each absolute path. h2run reads each file on the cluster before submitting the job and records its SHA-256 checksum.
+
+```bash
+h2run submit job.slurm --account pi_example --input TRAINING=/cluster/project/training-v1.json
+```
+
+The staged run's `inputs.json` maps each name to its cluster path. Have your workload read it from the parent of `SLURM_SUBMIT_DIR`, alongside `parameters.json`. Keep those files immutable through job completion. h2run checks them during staging and the job reads them from their declared locations.
+
+The exported receipt contains the input names and checksums. A labmate supplies their own paths to the same bytes when replaying.
+
+```bash
+h2run replay ./experiment.h2run --account pi_labmate --input TRAINING=/cluster/shared/training-v1.json
+```
+
+Replay requires a path for each original input and stops before Slurm submission if a file is missing or has a different checksum. A dry run shows the expected checksums and proposed paths offline.
+
 ## Check a run
 
 Use the h2run ID from `submit` to see whether the job is queued, running, or finished. If SSH dropped during submission, `status` checks the remote acknowledgment, queue, and accounting records for the original job ID. When the lookup is inconclusive, the run stays `SUBMISSION_UNKNOWN` so you can check again after Slurm accounting catches up. [Slurm queue reference](https://slurm.schedmd.com/squeue.html) · [Slurm accounting reference](https://slurm.schedmd.com/sacct.html)
@@ -112,7 +130,7 @@ Export works offline and verifies the saved source archive and job script checks
 
 | Entry | Contents |
 | --- | --- |
-| `receipt.json` | Git revision, job script path, SHA-256 hashes, Slurm job identity, and any named metrics and artifact metadata from the most recent collection. |
+| `receipt.json` | Git revision, job script path, SHA-256 hashes, declared input fingerprints, Slurm job identity, and any named metrics and artifact metadata from the most recent collection. |
 | `source.tar.gz` | The saved source snapshot used for submission. |
 
 Output files, raw logs, local path mappings, and the original Slurm account stay with the local run. The bundle records the selected output hashes so a labmate can compare them with a replay.
@@ -170,7 +188,7 @@ h2run diff run-a run-b
 h2run diff ./smoke.h2run run-b --json
 ```
 
-The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, named metrics, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
+The comparison runs offline and reads the saved receipts. It reports changes to the Git revision, job script, source checksums, declared inputs, named parameters, and submission state. When both receipts have a collection, it also compares the recorded Slurm state, exit code, named metrics, and artifact sizes and hashes by path. An artifact listed on only one side was collected on that side. If one receipt has no collection, h2run reports that gap separately.
 
 `--json` emits a versioned report with before and after run IDs, collection IDs when available, and an ordered list of changed field paths and values.
 
@@ -183,7 +201,7 @@ h2run explain run-a run-b
 h2run explain ./smoke.h2run run-b --out experiment.json
 ```
 
-By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and recorded parameters changed alongside an outcome, it suggests restoring one earlier parameter. If the source and parameters match and a comparable outcome changed, it suggests repeating the later run with the same inputs and runtime.
+By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. If the source and outcomes changed, it suggests inspecting the archived source and testing one change. If the source matches and declared inputs changed, it suggests checking the input versions. When the source and declared inputs match, a recorded parameter change can lead to a one-parameter replay. A changed outcome with the same recorded configuration warrants repeating the later run with the same inputs and runtime.
 
 `--out` saves a versioned investigation plan with the complete comparison and evidence pointers.
 
@@ -208,7 +226,7 @@ The [investigator benchmark](benchmarks/README.md) scores the offline rules and 
 | --- | --- |
 | Run identity | Receipt schema version, h2run and Slurm job IDs, timestamps, and parent run ID for a replay. |
 | Source and job script | Git commit, source archive checksum, job script path and checksum, and declared arguments. |
-| Inputs and settings | Named parameters such as dataset version labels and random seeds, when supplied. |
+| Inputs and settings | Named parameters such as random seeds, plus SHA-256 fingerprints for declared external files. |
 | Resources and runtime | Requested CPU, memory, wall time, and accelerators, plus the dependency lock and observed runtime versions when available. |
 | Results | Job state, exit status, named metrics, and checksums for declared outputs. |
 

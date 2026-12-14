@@ -117,6 +117,9 @@ from hashlib import sha256
 from pathlib import Path
 import sys
 
+if not sys.argv[1:]:
+    print(sha256(sys.stdin.buffer.read()).hexdigest() + "  -")
+    sys.exit(0)
 assert sys.argv[1:] == ["-c", "-"]
 digest, filename = sys.stdin.read().split()
 if sha256(Path(filename).read_bytes()).hexdigest() != digest:
@@ -199,6 +202,66 @@ print(output)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(local_runs.exists())
                 self.assertFalse((remote / "ssh.log").exists())
+
+    def test_replay_verifies_remapped_inputs_before_sbatch(self):
+        env, local_runs, remote = self.fake_cluster()
+        original = remote / "training split.json"
+        original.write_bytes(b"version 1")
+        metadata = remote / "metadata.json"
+        metadata.write_bytes(b"{}")
+        digests = {
+            "TRAINING": hashlib.sha256(original.read_bytes()).hexdigest(),
+            "META": hashlib.sha256(metadata.read_bytes()).hexdigest(),
+        }
+        result = self.run_cli(
+            "submit", self.job, "--account", "pi_example",
+            "--input", f"TRAINING={original}", "--input", f"META={metadata}", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before, = local_runs.iterdir()
+        record = json.loads((before / "submission.json").read_text())
+        self.assertEqual(record["input_sha256"], digests)
+        manifest = remote / ".h2run/runs" / before.name / "inputs.json"
+        self.assertEqual(json.loads(manifest.read_text()), {"TRAINING": str(original), "META": str(metadata)})
+        bundle = self.export_for_replay(env, before)
+        with ZipFile(bundle) as exported:
+            receipt = exported.read("receipt.json")
+        self.assertEqual(json.loads(receipt)["input_sha256"], digests)
+        self.assertNotIn(str(original).encode(), receipt)
+
+        recipient = self.root / "recipient"
+        recipient.mkdir()
+        env["TEST_REMOTE_HOME"] = str(recipient)
+        mapped = recipient / "copy=$training.json"
+        mapped.write_bytes(b"version 2")
+        replay = ("replay", bundle, "--account", "pi_recipient", "--input", f"META={metadata}")
+        missing = self.run_cli(*replay, env=env)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("missing TRAINING", missing.stderr)
+        preview = self.run_cli(*replay, "--input", f"TRAINING={mapped}", "--dry-run", env=env)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn(digests["TRAINING"], preview.stdout)
+        self.assertFalse((recipient / "ssh.log").exists())
+
+        mismatch = self.run_cli(*replay, "--input", f"TRAINING={mapped}", env=env)
+        self.assertEqual(mismatch.returncode, 1)
+        self.assertIn("SHA-256 mismatch for input TRAINING", mismatch.stderr)
+        self.assertFalse((recipient / "sbatch.json").exists())
+        rejected, = set(local_runs.iterdir()) - {before}
+        rejected_record = json.loads((rejected / "submission.json").read_text())
+        self.assertEqual(rejected_record["state"], "staging_failed")
+        self.assertIsNone(rejected_record["input_sha256"])
+
+        mapped.write_bytes(original.read_bytes())
+        accepted = self.run_cli(*replay, "--input", f"TRAINING={mapped}", env=env)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        after, = set(local_runs.iterdir()) - {before, rejected}
+        self.assertEqual((recipient / "ssh.log").read_text().splitlines(), ["stage", "stage", "submit"])
+        replay_record = json.loads((after / "submission.json").read_text())
+        self.assertEqual(replay_record["input_sha256"], digests)
+        self.assertEqual(replay_record["parent_run_id"], before.name)
+        manifest = recipient / ".h2run/runs" / after.name / "inputs.json"
+        self.assertEqual(json.loads(manifest.read_text()), {"TRAINING": str(mapped), "META": str(metadata)})
 
     def test_corrupt_archive_stops_before_sbatch(self):
         env, local_runs, remote = self.fake_cluster(mode="corrupt")

@@ -45,6 +45,8 @@ def _pointer_token(name: str) -> str:
 
 def _configuration_sha256(receipt: dict) -> str:
     configuration = {field: receipt[field] for field in (*_SOURCE_FIELDS, "parameters")}
+    if receipt.get("input_sha256"):
+        configuration["input_sha256"] = receipt["input_sha256"]
     return sha256(json.dumps(configuration, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -68,6 +70,10 @@ def compare_receipts(before: dict, after: dict) -> dict:
     after_parameters = after["parameters"]
     for name in sorted(before_parameters.keys() | after_parameters.keys()):
         compare(f"/parameters/{name}", before_parameters.get(name), after_parameters.get(name))
+    before_inputs = before.get("input_sha256", {})
+    after_inputs = after.get("input_sha256", {})
+    for name in sorted(before_inputs.keys() | after_inputs.keys()):
+        compare(f"/inputs/{name}", before_inputs.get(name), after_inputs.get(name))
     compare("/submission/state", _submission_state(before), _submission_state(after))
 
     if before_collection is not None and after_collection is not None:

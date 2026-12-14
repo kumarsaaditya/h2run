@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+from .inputs import validate_input_digests
 from .metrics import validate_metrics
 from .parameters import validate_parameters
 from .snapshot import script_sha256, stream_sha256
@@ -159,6 +160,8 @@ def read_bundle_receipt(bundle: ZipFile) -> dict:
         raise BundleError("The bundle receipt has an invalid run ID.")
     source_receipt(data)
     data["parameters"] = validate_parameters(data.get("parameters", {}))
+    if "input_sha256" in data:
+        data["input_sha256"] = validate_input_digests(data["input_sha256"])
     return data
 
 
@@ -196,6 +199,8 @@ def load_run_receipt(run_id: str) -> dict:
     }
 
     parent = submission.get("parent_run_id")
+    if "input_sha256" in submission:
+        receipt["input_sha256"] = validate_input_digests(submission["input_sha256"])
     if parent is not None:
         if not _matches(parent, r"[a-f0-9]{32}"):
             raise BundleError("The saved parent run ID is invalid.")

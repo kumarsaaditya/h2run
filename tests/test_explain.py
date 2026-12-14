@@ -50,6 +50,16 @@ class InvestigationTests(unittest.TestCase):
             {"/comparison/changes/0", "/comparison/changes/1"},
         )
 
+    def test_changed_input_takes_precedence_over_parameter_replay(self):
+        report = self.report(
+            ("/parameters/SEED", "42", "43"),
+            ("/inputs/TRAINING", "a" * 64, "b" * 64),
+            ("/collection/metrics/accuracy", 1.0, 0.75),
+        )
+        plan = plan_investigation(report)
+        self.assertEqual(plan["recommendation"]["kind"], "inspect_input_changes")
+        self.assertEqual(plan["evidence"][1]["field"], "/inputs/TRAINING")
+
     def test_investigation_treats_unrecorded_values_as_evidence_gaps(self):
         cases = [
             (self.report(before=None), "collect_missing_results", "/comparison/before/collection_id"),

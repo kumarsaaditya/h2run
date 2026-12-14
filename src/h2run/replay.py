@@ -12,6 +12,7 @@ from zlib import error as CompressionError
 
 from .bundle import BundleError, load_run_receipt, read_bundle_receipt, source_receipt
 from .controlled import ReplayPlan, apply_replay_plan
+from .inputs import check_input_mapping
 from .snapshot import stream_sha256
 from .submission import allocate_run_directory, is_run_id, run_directory, submit_snapshot
 
@@ -93,6 +94,7 @@ class PreparedReplay:
     receipt: dict
     parameters: dict[str, str]
     parameter_change: dict | None
+    input_sha256: dict[str, str]
 
 
 def _copy_snapshot(reference: str, archive: Path) -> dict:
@@ -113,11 +115,14 @@ def _copy_snapshot(reference: str, archive: Path) -> dict:
 
 def prepare_replay(
     reference: str, destination: Path, *, plan: ReplayPlan | None = None,
+    input_paths: dict[str, str] | None = None,
 ) -> PreparedReplay:
     """Prepare a verified copy of the archived snapshot and choose its parameters."""
     destination.mkdir(mode=0o700)
     archive = destination / "source.tar.gz"
     run = _copy_snapshot(reference, archive)
+    input_sha256 = run.get("input_sha256", {})
+    check_input_mapping(input_paths or {}, input_sha256)
     receipt = source_receipt(run)
     _verify_source(archive, receipt)
 
@@ -129,19 +134,21 @@ def prepare_replay(
     (destination / "receipt.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8",
     )
-    return PreparedReplay(run["run_id"], receipt, parameters, change)
+    return PreparedReplay(run["run_id"], receipt, parameters, change, input_sha256)
 
 
 def replay_job(
     reference: str, account: str, *, plan: ReplayPlan | None = None,
+    input_paths: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Submit a verified source snapshot under the recipient's account."""
     directory = allocate_run_directory()
     with TemporaryDirectory(prefix=".h2run-replay-", dir=directory.parent) as temporary:
         staged = Path(temporary) / "snapshot"
-        prepared = prepare_replay(reference, staged, plan=plan)
+        prepared = prepare_replay(reference, staged, plan=plan, input_paths=input_paths)
         staged.rename(directory)
     return submit_snapshot(
         directory, account, parent_run_id=prepared.parent_run_id,
         parameters=prepared.parameters, parameter_change=prepared.parameter_change,
+        input_paths=input_paths, expected_inputs=prepared.input_sha256,
     )
