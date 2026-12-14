@@ -1,5 +1,6 @@
-"""Check selected recorded outcomes from two distinct runs."""
+"""Check selected recorded results and conditions from two distinct runs."""
 
+from collections.abc import Iterable
 from decimal import Decimal
 from fractions import Fraction
 
@@ -26,6 +27,15 @@ def _result(kind: str, name: str, baseline: object, candidate: object, matches: 
     }
 
 
+def _exact_checks(kind: str, names: Iterable[str], baseline: dict, candidate: dict) -> list[dict]:
+    checks = []
+    for name in dict.fromkeys(names):
+        expected = baseline.get(name)
+        observed = candidate.get(name)
+        checks.append(_result(kind, name, expected, observed, expected == observed))
+    return checks
+
+
 def _run_summary(receipt: dict, collection: dict | None) -> dict:
     return {
         "run_id": receipt["run_id"],
@@ -38,6 +48,7 @@ def _run_summary(receipt: dict, collection: dict | None) -> dict:
 def verify_runs(
     baseline_reference: str, candidate_reference: str, *,
     outputs: list[str], metrics: list[str], absolute_tolerance: Decimal,
+    input_names: Iterable[str] = (), runtime_names: Iterable[str] = (),
 ) -> dict:
     paths = output_paths(outputs)
     baseline = read_run_receipt(baseline_reference)
@@ -55,11 +66,7 @@ def verify_runs(
 
     before_outputs = {item["path"]: item for item in before["artifacts"]} if before else {}
     after_outputs = {item["path"]: item for item in after["artifacts"]} if after else {}
-    checks = []
-    for path in paths:
-        expected = before_outputs.get(path)
-        observed = after_outputs.get(path)
-        checks.append(_result("output", path, expected, observed, expected == observed))
+    checks = _exact_checks("output", paths, before_outputs, after_outputs)
 
     before_metrics = before["metrics"] if before else {}
     after_metrics = after["metrics"] if after else {}
@@ -72,6 +79,13 @@ def verify_runs(
             and abs(Fraction(str(expected)) - Fraction(str(observed))) <= absolute_tolerance
         )
         checks.append(_result("metric", name, expected, observed, matches))
+
+    checks.extend(_exact_checks(
+        "input", input_names, baseline.get("input_sha256", {}), candidate.get("input_sha256", {}),
+    ))
+    checks.extend(_exact_checks(
+        "runtime", runtime_names, (before or {}).get("runtime", {}), (after or {}).get("runtime", {}),
+    ))
 
     return {
         "schema_version": 1,

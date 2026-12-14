@@ -23,12 +23,16 @@ def _receipt(identifier, accuracy, *, state="COMPLETED", exit_code="0:0"):
 
 
 class VerificationTests(unittest.TestCase):
-    def verify(self, baseline, candidate, *, tolerance="0", metrics=None, outputs=None):
+    def verify(
+        self, baseline, candidate, *, tolerance="0", metrics=None, outputs=None,
+        input_names=(), runtime_names=(),
+    ):
         with patch("h2run.verify.read_run_receipt", side_effect=[baseline, candidate]):
             return verify_runs(
                 "baseline", "candidate", outputs=outputs or [],
                 metrics=["accuracy"] if metrics is None else metrics,
                 absolute_tolerance=Decimal(tolerance),
+                input_names=input_names, runtime_names=runtime_names,
             )
 
     def test_metric_difference_at_tolerance_boundary(self):
@@ -62,3 +66,27 @@ class VerificationTests(unittest.TestCase):
                 self.assertFalse(report["verified"])
                 self.assertEqual(report["checks"][0]["status"], "match")
                 self.assertEqual(len(report["issues"]), 1)
+
+    def test_matching_metrics_do_not_pass_with_changed_inputs_or_runtime(self):
+        baseline = _receipt("a", 0.8)
+        candidate = _receipt("b", 0.8)
+        for receipt, digest, version in ((baseline, "1" * 64, "3.11.8"), (candidate, "2" * 64, "3.11.9")):
+            receipt["input_sha256"] = {"DATASET": digest}
+            receipt["collection"].update(runtime={"python": version}, runtime_path="results.json")
+
+        self.assertTrue(self.verify(baseline, candidate)["verified"])
+        report = self.verify(baseline, candidate, input_names=["DATASET"], runtime_names=["python"])
+        self.assertFalse(report["verified"])
+        self.assertEqual([(check["kind"], check["status"]) for check in report["checks"]], [
+            ("metric", "match"), ("input", "mismatch"), ("runtime", "mismatch"),
+        ])
+        self.assertEqual(report["checks"][1]["baseline"], "1" * 64)
+        self.assertEqual(report["checks"][2]["candidate"], "3.11.9")
+
+    def test_legacy_receipts_cannot_satisfy_requested_input_or_runtime_checks(self):
+        report = self.verify(
+            _receipt("a", 0.8), _receipt("b", 0.8),
+            input_names=["DATASET"], runtime_names=["python"],
+        )
+        self.assertFalse(report["verified"])
+        self.assertEqual([check["status"] for check in report["checks"]], ["match", "missing", "missing"])

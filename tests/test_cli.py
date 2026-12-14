@@ -263,6 +263,31 @@ print(output)
         manifest = recipient / ".h2run/runs" / after.name / "inputs.json"
         self.assertEqual(json.loads(manifest.read_text()), {"TRAINING": str(mapped), "META": str(metadata)})
 
+        for run, cluster in ((before, remote), (after, recipient)):
+            source = cluster / ".h2run/runs" / run.name / "source"
+            (source / "result.txt").write_text("same result")
+            env["TEST_REMOTE_HOME"] = str(cluster)
+            env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
+            collected = self.run_cli("collect", run.name, "--output", "result.txt", env=env)
+            self.assertEqual(collected.returncode, 0, collected.stderr)
+
+        bundle = self.root / "collected-inputs.h2run"
+        exported = self.run_cli("export", before.name, "--out", bundle, env=env)
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        ssh_log = recipient / "ssh.log"
+        calls = ssh_log.read_text()
+        verified = self.run_cli(
+            "verify", bundle, after.name, "--output", "result.txt",
+            "--input", "TRAINING", "--input", "META", "--json", env=env,
+        )
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        report = json.loads(verified.stdout)
+        self.assertTrue(report["verified"])
+        self.assertEqual([check["candidate"] for check in report["checks"] if check["kind"] == "input"], [
+            digests["TRAINING"], digests["META"],
+        ])
+        self.assertEqual(ssh_log.read_text(), calls)
+
     def test_corrupt_archive_stops_before_sbatch(self):
         env, local_runs, remote = self.fake_cluster(mode="corrupt")
         result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
@@ -899,7 +924,7 @@ print(output)
 
         bundle = self.export_for_replay(env, before)
         traces = {path: path.read_text() for path in self.root.glob("*-cluster/ssh.log")}
-        checks = ("--metric", "accuracy", "--output", "results/classifier.json", "--json")
+        checks = ("--metric", "accuracy", "--output", "results/classifier.json", "--runtime", "python", "--json")
         failed = self.run_cli("verify", bundle, after.name, *checks, env=env)
         passed = self.run_cli("verify", bundle, replay.name, *checks, env=env)
         within_tolerance = self.run_cli(
@@ -914,7 +939,9 @@ print(output)
         self.assertTrue(report["verified"])
         self.assertEqual(report["baseline"]["run_id"], before.name)
         self.assertEqual(report["candidate"]["run_id"], replay.name)
-        self.assertEqual([check["status"] for check in report["checks"]], ["match", "match"])
+        self.assertEqual([(check["kind"], check["status"]) for check in report["checks"]], [
+            ("output", "match"), ("metric", "match"), ("runtime", "match"),
+        ])
         self.assertEqual({path: path.read_text() for path in traces}, traces)
 
     def test_controlled_replay_reverses_one_parameter_from_shared_receipts(self):

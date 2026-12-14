@@ -83,6 +83,8 @@ def _print_verification(report: dict) -> None:
             print(f"  ({', '.join(sides)})", end="")
         elif check["kind"] == "metric":
             print(f"  {check['baseline']} -> {check['candidate']} (atol {report['absolute_tolerance']})", end="")
+        elif check["kind"] == "runtime" and check["status"] == "mismatch":
+            print(f"  {json.dumps(check['baseline'])} -> {json.dumps(check['candidate'])}", end="")
         print()
     print("Verification passed." if report["verified"] else "Verification failed.")
 
@@ -172,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("after", help="Later run ID or .h2run file")
     diff.add_argument("--json", action="store_true", help="Print a machine-readable comparison")
 
-    verify = commands.add_parser("verify", help="Check selected recorded outcomes from two runs.")
+    verify = commands.add_parser("verify", help="Check recorded results and conditions from two runs.")
     verify.add_argument("baseline", help="Expected run ID or .h2run file")
     verify.add_argument("candidate", help="Candidate run ID or .h2run file")
     verify.add_argument(
@@ -182,6 +184,14 @@ def main(argv: list[str] | None = None) -> int:
     verify.add_argument(
         "--metric", action="append", default=[], metavar="NAME",
         help="Check a recorded numeric metric. Repeat for several metrics.",
+    )
+    verify.add_argument(
+        "--input", action="append", default=[], metavar="NAME",
+        help="Require a matching SHA-256 for a declared input. Repeat for several inputs.",
+    )
+    verify.add_argument(
+        "--runtime", action="append", default=[], metavar="NAME",
+        help="Require a matching observed software version. Repeat for several names.",
     )
     verify.add_argument(
         "--atol", type=_absolute_tolerance, help="Maximum absolute difference for each metric (default 0)",
@@ -240,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             report = verify_runs(
                 args.baseline, args.candidate, outputs=args.output, metrics=args.metric,
                 absolute_tolerance=args.atol if args.atol is not None else Decimal(0),
+                input_names=args.input, runtime_names=args.runtime,
             )
             if args.json:
                 print(json.dumps(report, indent=2))

@@ -35,11 +35,11 @@ h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --par
 h2run replay run-b --account pi_example --plan .h2run/classifier-plan.json --parameter TRAIN_SPLIT
 ```
 
-After the replay finishes, collect its results and software versions. Use `h2run diff run-a run-b` to see the accuracy drop. Verify the replay's accuracy against the baseline, replacing `replay-id` with the new run ID.
+After the replay finishes, collect its results and software versions. Use `h2run diff run-a run-b` to see the accuracy drop. Verify the replay's accuracy and Python version against the baseline, replacing `replay-id` with the new run ID.
 
 ```bash
 h2run collect replay-id --metrics results/classifier.json --runtime results/runtime.json
-h2run verify run-a replay-id --metric accuracy
+h2run verify run-a replay-id --metric accuracy --runtime python
 ```
 
 ## Run the workload locally

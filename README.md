@@ -167,7 +167,13 @@ h2run verify ./smoke.h2run replay-id --output results/smoke.json
 h2run verify baseline-id replay-id --metric accuracy --atol 0.01 --json
 ```
 
-Use `--output` to require the same recorded SHA-256 checksum and file size. Use `--metric` to check a named result, with exact equality by default. An optional `--atol` sets the maximum absolute difference for each selected metric. You can repeat either selector. Both arguments can be saved run IDs or exported bundles.
+Use `--output` to require the same recorded SHA-256 checksum and file size. Use `--metric` to check a named result, with exact equality by default. An optional `--atol` sets the maximum absolute difference for each selected metric. Both arguments can be saved run IDs or exported bundles.
+
+Add `--input NAME` to require an exact match for a declared input checksum and `--runtime NAME` to require an exact match for a collected software version. At least one result check is required. Repeat any selector to check several names or paths.
+
+```bash
+h2run verify baseline-id replay-id --metric accuracy --input TRAINING --runtime python
+```
 
 Verification exits with status 0 when both jobs completed successfully and all selected checks pass. A mismatch, missing evidence, or comparison against the same run gives status 1. The JSON report includes the collection IDs, recorded values, and the tolerance as a decimal string.
 
