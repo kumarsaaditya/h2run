@@ -5,14 +5,15 @@ from decimal import Decimal
 from fractions import Fraction
 
 from .bundle import receipt_collection
-from .collection import output_paths
+from .collection import collection_succeeded, output_paths
+from .criteria import CriteriaError, parse_criteria
 from .diff import read_run_receipt
 
 
 def _collection_issue(side: str, collection: dict | None) -> str | None:
     if collection is None:
         return f"The {side} run has no output collection."
-    if collection["state"] != "COMPLETED" or collection["exit_code"] not in (None, "0:0"):
+    if not collection_succeeded(collection):
         return f"The {side} collection does not record a successful job."
     return None
 
@@ -50,9 +51,16 @@ def verify_runs(
     outputs: list[str], metrics: Iterable[str] = (), absolute_tolerance: Decimal = Decimal(0),
     input_names: Iterable[str] = (), runtime_names: Iterable[str] = (),
     metric_tolerances: Mapping[str, Decimal] | None = None,
+    use_bundled_criteria: bool = False,
 ) -> dict:
-    paths = output_paths(outputs)
     baseline = read_run_receipt(baseline_reference)
+    if use_bundled_criteria:
+        if "verification_criteria" not in baseline:
+            raise CriteriaError("The baseline has no bundled criteria. Specify your checks or use --criteria.")
+        criteria = parse_criteria(baseline["verification_criteria"])
+        outputs, input_names, runtime_names = criteria.outputs, criteria.inputs, criteria.runtime
+        metric_tolerances = criteria.metrics
+    paths = output_paths(outputs)
     candidate = read_run_receipt(candidate_reference)
     before = receipt_collection(baseline)
     after = receipt_collection(candidate)
@@ -93,7 +101,7 @@ def verify_runs(
         tolerance_report: dict[str, str | dict[str, str]] = {"absolute_tolerance": str(absolute_tolerance)}
     else:
         tolerance_report = {"metric_tolerances": {name: str(value) for name, value in thresholds.items()}}
-    return {
+    report = {
         "schema_version": 1,
         "baseline": _run_summary(baseline, before),
         "candidate": _run_summary(candidate, after),
@@ -102,3 +110,6 @@ def verify_runs(
         "issues": issues,
         "checks": checks,
     }
+    if use_bundled_criteria:
+        report["criteria_source"] = "baseline_bundle"
+    return report

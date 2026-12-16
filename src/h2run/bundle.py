@@ -9,8 +9,10 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+from .collection import collection_succeeded, output_paths
+from .criteria import VerificationCriteria, read_criteria
 from .inputs import validate_input_digests
-from .metadata import validate_runtime
+from .metadata import decode_json_document, validate_runtime
 from .metrics import validate_metrics
 from .parameters import validate_parameters
 from .snapshot import script_sha256, stream_sha256
@@ -159,7 +161,7 @@ def read_bundle_receipt(bundle: ZipFile) -> dict:
     if sorted(bundle.namelist()) != ["receipt.json", "source.tar.gz"]:
         raise BundleError("Expected one receipt.json and one source.tar.gz in the bundle.")
     try:
-        data = json.loads(bundle.read("receipt.json"))
+        data = decode_json_document(bundle.read("receipt.json"))
     except (BadZipFile, ValueError, RuntimeError, CompressionError) as error:
         raise BundleError("The bundle receipt could not be read.") from error
     if not isinstance(data, dict):
@@ -233,13 +235,35 @@ def load_run_receipt(run_id: str) -> dict:
     return receipt
 
 
-def export_run(run_id: str, output: Path) -> Path:
+def _check_baseline_evidence(receipt: dict, criteria: VerificationCriteria) -> None:
+    collection = receipt["collection"]
+    if collection is None or not collection_succeeded(collection):
+        raise BundleError("Export with --criteria requires a collection from a successful job.")
+    requested = (
+        ("output", output_paths(criteria.outputs), {item["path"] for item in collection["artifacts"]}),
+        ("metric", criteria.metrics, collection["metrics"]),
+        ("input", criteria.inputs, receipt.get("input_sha256", {})),
+        ("runtime", criteria.runtime, collection.get("runtime", {})),
+    )
+    missing = [
+        f"{kind} {name!r}" for kind, names, evidence in requested
+        for name in dict.fromkeys(names) if name not in evidence
+    ]
+    if missing:
+        raise BundleError("The baseline is missing required evidence (" + ", ".join(missing) + ").")
+
+
+def export_run(run_id: str, output: Path, *, criteria_path: Path | None = None) -> Path:
     """Write the verified source archive and portable receipt to a new bundle."""
     receipt = load_run_receipt(run_id)
     directory = run_directory(run_id)
     output = output.absolute()
     if output.exists() or output.is_symlink():
         raise BundleError(f"Output already exists: {output}")
+    if criteria_path is not None:
+        criteria = read_criteria(criteria_path)
+        _check_baseline_evidence(receipt, criteria)
+        receipt["verification_criteria"] = criteria.as_document()
     with TemporaryDirectory(prefix=".h2run-export-", dir=output.parent) as staging:
         staged = Path(staging) / "bundle.h2run"
         with ZipFile(staged, mode="x") as bundle:

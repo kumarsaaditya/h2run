@@ -140,7 +140,7 @@ Export works offline and verifies the saved source archive and job script checks
 
 | Entry | Contents |
 | --- | --- |
-| `receipt.json` | Git revision, job script path, SHA-256 hashes, declared input fingerprints, Slurm job identity, and any named metrics, software versions, and artifact metadata from the most recent collection. |
+| `receipt.json` | Git revision, job script path, SHA-256 hashes, declared input fingerprints, Slurm job identity, collected results metadata, and optional verification criteria. |
 | `source.tar.gz` | The saved source snapshot used for submission. |
 
 Output files, raw logs, local path mappings, and the original Slurm account stay with the local run. The bundle records the selected output hashes so a labmate can compare them with a replay.
@@ -179,7 +179,7 @@ Verification exits with status 0 when both jobs completed successfully and all s
 
 ### Share verification criteria
 
-Save the checks in `verification.json` and share it with the baseline receipt. A criteria file can give each metric its own maximum absolute difference. For a classifier replay, you might allow accuracy to differ by 0.01 while requiring the same test-set size and Python version.
+Save the checks in `verification.json`. A criteria file can give each metric its own maximum absolute difference. For a classifier replay, you might allow accuracy to differ by 0.01 while requiring the same test-set size and Python version.
 
 ```json
 {
@@ -190,10 +190,13 @@ Save the checks in `verification.json` and share it with the baseline receipt. A
 ```
 
 ```bash
-h2run verify ./baseline.h2run replay-id --criteria verification.json --json
+h2run export baseline-id --out baseline.h2run --criteria verification.json
+h2run verify ./baseline.h2run replay-id --json
 ```
 
-Use decimal strings for tolerances, with `"0"` for an exact match. The optional `outputs`, `inputs`, and `runtime` arrays use the same paths and names as the corresponding flags. Include at least one output or metric check. With `--criteria`, the file supplies all checks and the JSON report lists the applied tolerances under `metric_tolerances`.
+An export with criteria requires a successful baseline collection that contains all selected evidence. Share the resulting bundle with a labmate. Running `verify` without check options uses the criteria embedded in the baseline bundle. For criteria kept in a separate file, pass `--criteria verification.json` to `verify`.
+
+Use decimal strings for tolerances, with `"0"` for an exact match. The optional `outputs`, `inputs`, and `runtime` arrays use the same paths and names as the corresponding flags. Include at least one output or metric check. The JSON report lists the applied tolerances under `metric_tolerances` when using a criteria file or bundled criteria.
 
 ### Test one parameter change
 

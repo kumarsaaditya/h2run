@@ -73,6 +73,8 @@ def _print_comparison(report: dict) -> None:
 def _print_verification(report: dict) -> None:
     print(f"Baseline   {report['baseline']['run_id']}")
     print(f"Candidate  {report['candidate']['run_id']}")
+    if report.get("criteria_source") == "baseline_bundle":
+        print("Criteria   Baseline bundle")
     for issue in report["issues"]:
         print(issue)
     for check in report["checks"]:
@@ -155,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     export = commands.add_parser("export", help="Create a shareable bundle from a saved run.")
     export.add_argument("run_id", help="Run ID printed by h2run submit")
     export.add_argument("--out", type=Path, required=True, help="New bundle file")
+    export.add_argument("--criteria", type=Path, metavar="FILE", help="Include verification criteria in the bundle")
 
     replay = commands.add_parser("replay", help="Replay a saved run on Hoffman2.")
     replay.add_argument("run", help="Saved run ID or exported .h2run bundle")
@@ -173,7 +176,10 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("after", help="Later run ID or .h2run file")
     diff.add_argument("--json", action="store_true", help="Print a machine-readable comparison")
 
-    verify = commands.add_parser("verify", help="Check recorded results and conditions from two runs.")
+    verify = commands.add_parser(
+        "verify", help="Check recorded results and conditions from two runs.",
+        description="Use the baseline's bundled criteria when no checks are specified.",
+    )
     verify.add_argument("baseline", help="Expected run ID or .h2run file")
     verify.add_argument("candidate", help="Candidate run ID or .h2run file")
     verify.add_argument("--criteria", type=Path, metavar="FILE", help="Read checks from a verification JSON file")
@@ -212,8 +218,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.output or args.metric or args.input or args.runtime or args.atol is not None:
                 verify.error("--criteria supplies all checks and cannot be combined with selectors or --atol")
         else:
-            if not (args.output or args.metric):
-                verify.error("select at least one --output or --metric, or use --criteria")
+            if (args.input or args.runtime) and not (args.output or args.metric):
+                verify.error("--input and --runtime require an output or metric check")
             if args.atol is not None and not args.metric:
                 verify.error("--atol requires --metric")
     if args.command == "replay" and args.plan is None and (args.before is not None or args.parameter is not None):
@@ -243,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "collect":
             print(collect_outputs(args.run_id, args.output, metrics=args.metrics, runtime=args.runtime))
         elif args.command == "export":
-            print(export_run(args.run_id, args.out))
+            print(export_run(args.run_id, args.out, criteria_path=args.criteria))
         elif args.command == "diff":
             report = compare_runs(args.before, args.after)
             if args.json:
@@ -256,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.baseline, args.candidate, outputs=args.output, metrics=args.metric,
                     absolute_tolerance=args.atol if args.atol is not None else Decimal(0),
                     input_names=args.input, runtime_names=args.runtime,
+                    use_bundled_criteria=not (args.output or args.metric),
                 )
             else:
                 criteria = read_criteria(args.criteria)

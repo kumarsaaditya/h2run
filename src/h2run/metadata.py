@@ -15,11 +15,19 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def read_json_document(path: Path) -> object:
+def decode_json_document(raw: str | bytes) -> object:
     try:
-        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        return json.loads(raw, object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("is not valid JSON") from error
+
+
+def read_json_document(path: Path) -> object:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except UnicodeError as error:
+        raise ValueError("is not valid JSON") from error
+    return decode_json_document(raw)
 
 
 def read_metadata_field(path: Path, field: str) -> object:

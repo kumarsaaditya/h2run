@@ -970,6 +970,35 @@ print(output)
         mixed = self.run_cli("verify", bundle, after.name, "--criteria", criteria, "--atol", "2", env=env)
         self.assertEqual(mixed.returncode, 2, mixed.stderr)
         self.assertIn("--criteria supplies all checks", mixed.stderr)
+
+        bundled = self.root / "classifier.h2run"
+        exported = self.run_cli("export", before.name, "--out", bundled, "--criteria", criteria, env=env)
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        with ZipFile(bundled) as archive:
+            self.assertEqual(set(archive.namelist()), {"receipt.json", "source.tar.gz"})
+            embedded = json.loads(archive.read("receipt.json"))["verification_criteria"]
+            self.assertEqual(embedded["metrics"], {"accuracy": "0.25", "correct": "0"})
+        criteria.write_text('{"schema_version":1,"metrics":{"accuracy":"1"}}')
+        rejected = self.run_cli("verify", bundled, after.name, "--json", env=env)
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        bundled_report = json.loads(rejected.stdout)
+        self.assertEqual(bundled_report["criteria_source"], "baseline_bundle")
+        self.assertEqual(bundled_report["checks"], report["checks"])
+        accepted = self.run_cli("verify", bundled, replay.name, env=env)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("Criteria   Baseline bundle", accepted.stdout)
+        preview = self.run_cli("replay", bundled, *account, "--dry-run", env=env)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        no_criteria = self.run_cli("verify", bundle, after.name, env=env)
+        self.assertEqual(no_criteria.returncode, 1)
+        self.assertIn("baseline has no bundled criteria", no_criteria.stderr)
+
+        criteria.write_text('{"schema_version":1,"metrics":{"missing-metric":"0"}}')
+        invalid_bundle = self.root / "missing-evidence.h2run"
+        rejected_export = self.run_cli("export", before.name, "--out", invalid_bundle, "--criteria", criteria, env=env)
+        self.assertEqual(rejected_export.returncode, 1)
+        self.assertIn("metric 'missing-metric'", rejected_export.stderr)
+        self.assertFalse(invalid_bundle.exists())
         self.assertEqual({path: path.read_text() for path in traces}, traces)
 
     def test_controlled_replay_reverses_one_parameter_from_shared_receipts(self):

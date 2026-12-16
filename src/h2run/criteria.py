@@ -18,6 +18,15 @@ class VerificationCriteria:
     inputs: list[str]
     runtime: list[str]
 
+    def as_document(self) -> dict:
+        return {
+            "schema_version": 1,
+            "outputs": self.outputs,
+            "metrics": {name: str(value) for name, value in self.metrics.items()},
+            "inputs": self.inputs,
+            "runtime": self.runtime,
+        }
+
 
 def parse_tolerance(value: str) -> Decimal:
     message = "must be a finite nonnegative decimal"
@@ -46,6 +55,10 @@ def read_criteria(path: Path) -> VerificationCriteria:
         document = read_json_document(path)
     except ValueError as error:
         raise CriteriaError(f"The criteria file {error}.") from error
+    return parse_criteria(document)
+
+
+def parse_criteria(document: object) -> VerificationCriteria:
     version = document.get("schema_version") if isinstance(document, dict) else None
     if type(version) is not int or version != 1:
         raise CriteriaError("The criteria file must specify schema_version 1.")

@@ -37,6 +37,10 @@ tar -cf - -- "$@"
 """
 
 
+def collection_succeeded(collection: dict) -> bool:
+    return collection["state"] == "COMPLETED" and collection["exit_code"] in (None, "0:0")
+
+
 def output_paths(outputs: list[str]) -> list[str]:
     paths = []
     for output in outputs:
