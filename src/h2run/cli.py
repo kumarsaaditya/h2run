@@ -1,7 +1,7 @@
 """Command-line interface for h2run."""
 
 import argparse
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import json
 from pathlib import Path
 import shlex
@@ -12,6 +12,7 @@ from . import __version__
 from .bundle import BundleError, export_run
 from .collection import collect_outputs
 from .controlled import ReplayPlan
+from .criteria import CriteriaError, parse_tolerance, read_criteria
 from .diff import compare_runs
 from .explain import investigation_output_path, plan_investigation, save_investigation
 from .inputs import InputError, parse_input_paths
@@ -82,7 +83,9 @@ def _print_verification(report: dict) -> None:
             sides = [side for side in ("baseline", "candidate") if check[side] is None]
             print(f"  ({', '.join(sides)})", end="")
         elif check["kind"] == "metric":
-            print(f"  {check['baseline']} -> {check['candidate']} (atol {report['absolute_tolerance']})", end="")
+            tolerances = report.get("metric_tolerances")
+            tolerance = report["absolute_tolerance"] if tolerances is None else tolerances[check["name"]]
+            print(f"  {check['baseline']} -> {check['candidate']} (atol {tolerance})", end="")
         elif check["kind"] == "runtime" and check["status"] == "mismatch":
             print(f"  {json.dumps(check['baseline'])} -> {json.dumps(check['candidate'])}", end="")
         print()
@@ -103,14 +106,10 @@ def _print_investigation(plan: dict) -> None:
 
 
 def _absolute_tolerance(value: str) -> Decimal:
-    message = "--atol must be a finite nonnegative number"
     try:
-        tolerance = Decimal(value)
-    except InvalidOperation as error:
-        raise argparse.ArgumentTypeError(message) from error
-    if not tolerance.is_finite() or tolerance < 0:
-        raise argparse.ArgumentTypeError(message)
-    return tolerance
+        return parse_tolerance(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"--atol {error}") from error
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -177,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     verify = commands.add_parser("verify", help="Check recorded results and conditions from two runs.")
     verify.add_argument("baseline", help="Expected run ID or .h2run file")
     verify.add_argument("candidate", help="Candidate run ID or .h2run file")
+    verify.add_argument("--criteria", type=Path, metavar="FILE", help="Read checks from a verification JSON file")
     verify.add_argument(
         "--output", action="append", default=[], metavar="PATH",
         help="Require an exact output checksum and size match. Repeat for several outputs.",
@@ -208,10 +208,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "verify":
-        if not (args.output or args.metric):
-            verify.error("select at least one --output or --metric")
-        if args.atol is not None and not args.metric:
-            verify.error("--atol requires --metric")
+        if args.criteria is not None:
+            if args.output or args.metric or args.input or args.runtime or args.atol is not None:
+                verify.error("--criteria supplies all checks and cannot be combined with selectors or --atol")
+        else:
+            if not (args.output or args.metric):
+                verify.error("select at least one --output or --metric, or use --criteria")
+            if args.atol is not None and not args.metric:
+                verify.error("--atol requires --metric")
     if args.command == "replay" and args.plan is None and (args.before is not None or args.parameter is not None):
         replay.error("--before and --parameter require --plan")
     if args.command == "explain":
@@ -247,11 +251,18 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_comparison(report)
         elif args.command == "verify":
-            report = verify_runs(
-                args.baseline, args.candidate, outputs=args.output, metrics=args.metric,
-                absolute_tolerance=args.atol if args.atol is not None else Decimal(0),
-                input_names=args.input, runtime_names=args.runtime,
-            )
+            if args.criteria is None:
+                report = verify_runs(
+                    args.baseline, args.candidate, outputs=args.output, metrics=args.metric,
+                    absolute_tolerance=args.atol if args.atol is not None else Decimal(0),
+                    input_names=args.input, runtime_names=args.runtime,
+                )
+            else:
+                criteria = read_criteria(args.criteria)
+                report = verify_runs(
+                    args.baseline, args.candidate, outputs=criteria.outputs, metric_tolerances=criteria.metrics,
+                    input_names=criteria.inputs, runtime_names=criteria.runtime,
+                )
             if args.json:
                 print(json.dumps(report, indent=2))
             else:
@@ -302,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.job_script, args.account, parameters=parameters, input_paths=input_paths,
                 ))
     except (
-        BundleError, InputError, MetricError, ModelError, ParameterError, RuntimeMetadataError,
+        BundleError, CriteriaError, InputError, MetricError, ModelError, ParameterError, RuntimeMetadataError,
         SnapshotError, SubmissionError, OSError,
     ) as error:
         print(f"h2run: {error}", file=sys.stderr)

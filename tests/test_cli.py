@@ -286,6 +286,13 @@ print(output)
         self.assertEqual([check["candidate"] for check in report["checks"] if check["kind"] == "input"], [
             digests["TRAINING"], digests["META"],
         ])
+        criteria = self.root / "inputs-criteria.json"
+        criteria.write_text(json.dumps({
+            "schema_version": 1, "outputs": ["result.txt"], "inputs": ["TRAINING", "META"],
+        }))
+        from_file = self.run_cli("verify", bundle, after.name, "--criteria", criteria, "--json", env=env)
+        self.assertEqual(from_file.returncode, 0, from_file.stderr)
+        self.assertEqual(json.loads(from_file.stdout)["checks"], report["checks"])
         self.assertEqual(ssh_log.read_text(), calls)
 
     def test_corrupt_archive_stops_before_sbatch(self):
@@ -942,6 +949,27 @@ print(output)
         self.assertEqual([(check["kind"], check["status"]) for check in report["checks"]], [
             ("output", "match"), ("metric", "match"), ("runtime", "match"),
         ])
+
+        criteria = self.root / "verification.json"
+        criteria.write_text(json.dumps({
+            "schema_version": 1,
+            "metrics": {"accuracy": "0.25", "correct": "0"},
+            "runtime": ["python"],
+        }))
+        rejected_by_criteria = self.run_cli("verify", bundle, after.name, "--criteria", criteria, "--json", env=env)
+        self.assertEqual(rejected_by_criteria.returncode, 1, rejected_by_criteria.stderr)
+        report = json.loads(rejected_by_criteria.stdout)
+        self.assertEqual(report["metric_tolerances"], {"accuracy": "0.25", "correct": "0"})
+        self.assertEqual([(check["name"], check["status"]) for check in report["checks"]], [
+            ("accuracy", "match"), ("correct", "mismatch"), ("python", "match"),
+        ])
+        accepted_by_criteria = self.run_cli("verify", bundle, replay.name, "--criteria", criteria, env=env)
+        self.assertEqual(accepted_by_criteria.returncode, 0, accepted_by_criteria.stderr)
+        self.assertIn("Verification passed.", accepted_by_criteria.stdout)
+        self.assertIn("(atol 0.25)", accepted_by_criteria.stdout)
+        mixed = self.run_cli("verify", bundle, after.name, "--criteria", criteria, "--atol", "2", env=env)
+        self.assertEqual(mixed.returncode, 2, mixed.stderr)
+        self.assertIn("--criteria supplies all checks", mixed.stderr)
         self.assertEqual({path: path.read_text() for path in traces}, traces)
 
     def test_controlled_replay_reverses_one_parameter_from_shared_receipts(self):

@@ -1,7 +1,10 @@
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from h2run.criteria import CriteriaError, read_criteria
 from h2run.verify import verify_runs
 
 
@@ -90,3 +93,21 @@ class VerificationTests(unittest.TestCase):
         )
         self.assertFalse(report["verified"])
         self.assertEqual([check["status"] for check in report["checks"]], ["match", "missing", "missing"])
+
+    def test_invalid_criteria_files_cannot_silently_change_checks(self):
+        invalid_documents = [
+            ('{"schema_version":true,"metrics":{"accuracy":"0"}}', "schema_version 1"),
+            ('{"schema_version":1,"metrics":{"accuracy":"0","accuracy":"2"}}', "duplicate JSON keys"),
+            ('{"schema_version":1,"metric":{"accuracy":"0"}}', "Unknown criteria fields"),
+            ('{"schema_version":1,"runtime":["python"]}', "at least one output or metric"),
+            ('{"schema_version":1,"metrics":{"accuracy":"NaN"}}', "finite nonnegative decimal"),
+            ('{"schema_version":1,"metrics":{"accuracy":"-0.01"}}', "finite nonnegative decimal"),
+            ('{"schema_version":1,"metrics":{"accuracy":0.01}}', "decimal strings"),
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "verification.json"
+            for document, message in invalid_documents:
+                with self.subTest(document=document):
+                    path.write_text(document)
+                    with self.assertRaisesRegex(CriteriaError, message):
+                        read_criteria(path)

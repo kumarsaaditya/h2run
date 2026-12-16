@@ -15,11 +15,15 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def read_metadata_field(path: Path, field: str) -> object:
+def read_json_document(path: Path) -> object:
     try:
-        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("is not valid JSON") from error
+
+
+def read_metadata_field(path: Path, field: str) -> object:
+    document = read_json_document(path)
     if not isinstance(document, dict) or field not in document:
         raise ValueError(f"must contain a {field} object")
     return document[field]

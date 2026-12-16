@@ -177,6 +177,24 @@ h2run verify baseline-id replay-id --metric accuracy --input TRAINING --runtime 
 
 Verification exits with status 0 when both jobs completed successfully and all selected checks pass. A mismatch, missing evidence, or comparison against the same run gives status 1. The JSON report includes the collection IDs, recorded values, and the tolerance as a decimal string.
 
+### Share verification criteria
+
+Save the checks in `verification.json` and share it with the baseline receipt. A criteria file can give each metric its own maximum absolute difference. For a classifier replay, you might allow accuracy to differ by 0.01 while requiring the same test-set size and Python version.
+
+```json
+{
+  "schema_version": 1,
+  "metrics": {"accuracy": "0.01", "examples": "0"},
+  "runtime": ["python"]
+}
+```
+
+```bash
+h2run verify ./baseline.h2run replay-id --criteria verification.json --json
+```
+
+Use decimal strings for tolerances, with `"0"` for an exact match. The optional `outputs`, `inputs`, and `runtime` arrays use the same paths and names as the corresponding flags. Include at least one output or metric check. With `--criteria`, the file supplies all checks and the JSON report lists the applied tolerances under `metric_tolerances`.
+
 ### Test one parameter change
 
 An investigation plan that recommends inspecting parameter changes can drive a controlled replay. Pass the after run ID or its bundle, and preview the change before submitting.

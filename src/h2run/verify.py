@@ -1,6 +1,6 @@
 """Check selected recorded results and conditions from two distinct runs."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from fractions import Fraction
 
@@ -47,8 +47,9 @@ def _run_summary(receipt: dict, collection: dict | None) -> dict:
 
 def verify_runs(
     baseline_reference: str, candidate_reference: str, *,
-    outputs: list[str], metrics: list[str], absolute_tolerance: Decimal,
+    outputs: list[str], metrics: Iterable[str] = (), absolute_tolerance: Decimal = Decimal(0),
     input_names: Iterable[str] = (), runtime_names: Iterable[str] = (),
+    metric_tolerances: Mapping[str, Decimal] | None = None,
 ) -> dict:
     paths = output_paths(outputs)
     baseline = read_run_receipt(baseline_reference)
@@ -70,13 +71,14 @@ def verify_runs(
 
     before_metrics = before["metrics"] if before else {}
     after_metrics = after["metrics"] if after else {}
+    thresholds = dict.fromkeys(metrics, absolute_tolerance) if metric_tolerances is None else metric_tolerances
     # Compare the decimal values recorded in the receipt without floating-point subtraction.
-    for name in dict.fromkeys(metrics):
+    for name, tolerance in thresholds.items():
         expected = before_metrics.get(name)
         observed = after_metrics.get(name)
         matches = (
             expected is not None and observed is not None
-            and abs(Fraction(str(expected)) - Fraction(str(observed))) <= absolute_tolerance
+            and abs(Fraction(str(expected)) - Fraction(str(observed))) <= tolerance
         )
         checks.append(_result("metric", name, expected, observed, matches))
 
@@ -87,11 +89,15 @@ def verify_runs(
         "runtime", runtime_names, (before or {}).get("runtime", {}), (after or {}).get("runtime", {}),
     ))
 
+    if metric_tolerances is None:
+        tolerance_report: dict[str, str | dict[str, str]] = {"absolute_tolerance": str(absolute_tolerance)}
+    else:
+        tolerance_report = {"metric_tolerances": {name: str(value) for name, value in thresholds.items()}}
     return {
         "schema_version": 1,
         "baseline": _run_summary(baseline, before),
         "candidate": _run_summary(candidate, after),
-        "absolute_tolerance": str(absolute_tolerance),
+        **tolerance_report,
         "verified": bool(checks) and not issues and all(check["status"] == "match" for check in checks),
         "issues": issues,
         "checks": checks,
