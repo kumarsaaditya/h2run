@@ -648,7 +648,9 @@ print(output)
         config = self.repo / "config"
         config.mkdir()
         (config / "job-link").symlink_to("../job.slurm")
-        self.git("add", "config")
+        self.script += b"# nonprinting character: \x1b\n"
+        self.job.write_bytes(self.script)
+        self.git("add", "config", "job.slurm")
         self.git(
             "-c", "user.name=h2run test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "Add in-tree link",
@@ -658,12 +660,19 @@ print(output)
         env, sender, _ = self.completed_run("--param", "SEED=42", "--param", f"LABEL={label}")
         bundle = self.export_for_replay(env, sender)
         self.job.write_bytes(b"changed after export")
+        script_preview = self.script.decode().replace("\x1b", r"\x1b")
+        local_script = self.run_cli("inspect", sender.name, "--script", env=env)
+        self.assertEqual(local_script.returncode, 0, local_script.stderr)
+        self.assertEqual(local_script.stdout, script_preview)
 
         laptop = self.root / "recipient"
         remote = self.root / "recipient-remote"
         laptop.mkdir()
         remote.mkdir()
         env.update(HOME=str(laptop), TEST_REMOTE_HOME=str(remote))
+        shared_script = self.run_cli("inspect", bundle, "--script", env=env)
+        self.assertEqual(shared_script.returncode, 0, shared_script.stderr)
+        self.assertEqual(shared_script.stdout, script_preview)
         args = ("replay", bundle, "--account", "pi_recipient")
         preview = self.run_cli(*args, "--dry-run", env=env)
         self.assertEqual(preview.returncode, 0, preview.stderr)
@@ -706,6 +715,7 @@ print(output)
         original_calls = ssh_log.read_text()
         with ZipFile(bundle) as exported:
             receipt = json.loads(exported.read("receipt.json"))
+            source_archive = exported.read("source.tar.gz")
         bad = self.root / "modified.h2run"
         with ZipFile(bad, "w") as modified:
             modified.writestr("receipt.json", json.dumps(receipt))
@@ -713,6 +723,18 @@ print(output)
         result = self.run_cli("replay", bad, "--account", "pi_recipient", env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("archive failed SHA-256", result.stderr)
+        script = self.run_cli("inspect", bad, "--script", env=env)
+        self.assertEqual(script.returncode, 1)
+        self.assertIn("archive failed SHA-256", script.stderr)
+        self.assertEqual(script.stdout, "")
+
+        with ZipFile(bad, "w") as modified:
+            modified.writestr("receipt.json", json.dumps({**receipt, "job_script_sha256": "0" * 64}))
+            modified.writestr("source.tar.gz", source_archive)
+        script = self.run_cli("inspect", bad, "--script", env=env)
+        self.assertEqual(script.returncode, 1)
+        self.assertIn("job script failed SHA-256", script.stderr)
+        self.assertEqual(script.stdout, "")
 
         for name, target, error in (
             ("../escape", None, "Unsafe entry"),
@@ -978,6 +1000,15 @@ print(output)
             self.assertEqual(set(archive.namelist()), {"receipt.json", "source.tar.gz"})
             embedded = json.loads(archive.read("receipt.json"))["verification_criteria"]
             self.assertEqual(embedded["metrics"], {"accuracy": "0.25", "correct": "0"})
+        summary = self.run_cli("inspect", bundled, env=env)
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        self.assertIn('"accuracy": 1.0', summary.stdout)
+        self.assertIn('"accuracy": "0.25"', summary.stdout)
+        inspected = self.run_cli("inspect", bundled, "--json", env=env)
+        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        receipt = json.loads(inspected.stdout)
+        self.assertEqual(receipt["verification_criteria"], embedded)
+        self.assertEqual(receipt["collection"]["metrics"]["accuracy"], 1.0)
         criteria.write_text('{"schema_version":1,"metrics":{"accuracy":"1"}}')
         rejected = self.run_cli("verify", bundled, after.name, "--json", env=env)
         self.assertEqual(rejected.returncode, 1, rejected.stderr)

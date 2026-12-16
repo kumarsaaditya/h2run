@@ -2,6 +2,7 @@
 
 from collections import deque
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 from pathlib import Path, PurePosixPath
 import shutil
@@ -41,7 +42,7 @@ def _check_link(name: str, links: dict[str, str]) -> None:
         pending.extendleft(reversed(PurePosixPath(target).parts))
 
 
-def _verify_source(archive: Path, receipt: dict) -> None:
+def _verify_source(archive: Path, receipt: dict, *, preview_script: bool = False) -> bytes:
     with archive.open("rb") as stream:
         if stream_sha256(stream) != receipt["source_sha256"]:
             raise BundleError("The bundled source archive failed SHA-256 verification.")
@@ -82,8 +83,15 @@ def _verify_source(archive: Path, receipt: dict) -> None:
             if script is None or not script.isfile():
                 raise BundleError("The receipt job script must be a regular file in the source archive.")
             with contents.extractfile(script) as source:
-                if stream_sha256(source) != receipt["job_script_sha256"]:
-                    raise BundleError("The bundled job script failed SHA-256 verification.")
+                if preview_script:
+                    script_data = source.read()
+                    digest = sha256(script_data).hexdigest()
+                else:
+                    script_data = b""
+                    digest = stream_sha256(source)
+            if digest != receipt["job_script_sha256"]:
+                raise BundleError("The bundled job script failed SHA-256 verification.")
+            return script_data
     except (tarfile.TarError, EOFError, CompressionError) as error:
         raise BundleError("The bundled source archive could not be read.") from error
 
@@ -135,6 +143,14 @@ def prepare_replay(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8",
     )
     return PreparedReplay(run["run_id"], receipt, parameters, change, input_sha256)
+
+
+def read_archived_script(reference: str) -> bytes:
+    """Return the verified job script from a saved run or bundle."""
+    with TemporaryDirectory(prefix="h2run-inspect-") as directory:
+        archive = Path(directory) / "source.tar.gz"
+        receipt = _copy_snapshot(reference, archive)
+        return _verify_source(archive, receipt, preview_script=True)
 
 
 def replay_job(

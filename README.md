@@ -145,6 +145,17 @@ Export works offline and verifies the saved source archive and job script checks
 
 Output files, raw logs, local path mappings, and the original Slurm account stay with the local run. The bundle records the selected output hashes so a labmate can compare them with a replay.
 
+## Inspect a receipt
+
+Use `inspect` with a saved run ID or a `.h2run` bundle. The summary shows the archived job, declared inputs, collected results, and any bundled verification criteria. Use `--json` to read the full portable receipt.
+
+```bash
+h2run inspect ./smoke.h2run
+h2run inspect ./smoke.h2run --script
+```
+
+`--script` verifies the saved source and job script checksums before showing the archived script. It runs offline and displays control characters as escapes.
+
 ## Replay a shared receipt
 
 Give a labmate the `.h2run` bundle. They can preview the archived job and rerun it under their own Slurm account.
@@ -156,7 +167,7 @@ h2run replay ./smoke.h2run --account pi_labmate
 
 During a dry run, h2run verifies the source and job script checksums, then prints the original run ID, Git revision, and Slurm command. Replay uses the archived source and recorded parameters from the bundle and assigns a fresh run ID linked to the original. It can run from any directory.
 
-Review the archived Slurm script before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2.
+Review the archived Slurm script with `h2run inspect --script` before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2.
 
 ### Verify a replay
 

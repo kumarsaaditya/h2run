@@ -9,18 +9,18 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import __version__
-from .bundle import BundleError, export_run
+from .bundle import BundleError, export_run, receipt_collection
 from .collection import collect_outputs
 from .controlled import ReplayPlan
 from .criteria import CriteriaError, parse_tolerance, read_criteria
-from .diff import compare_runs
+from .diff import compare_runs, read_run_receipt
 from .explain import investigation_output_path, plan_investigation, save_investigation
 from .inputs import InputError, parse_input_paths
 from .metadata import RuntimeMetadataError
 from .metrics import MetricError
 from .model import ModelError, ask_openai, model_request, validate_recommendation
 from .parameters import ParameterError, parse_parameters
-from .replay import prepare_replay, replay_job
+from .replay import prepare_replay, read_archived_script, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import job_status
 from .submission import HOST, SubmissionError, slurm_command, submit_job
@@ -52,6 +52,44 @@ def _print_snapshot_plan(receipt: dict, account: str, parameters: dict[str, str]
 def _print_ids(run_id: str, job_id: str) -> None:
     print(f"Run ID           {run_id}")
     print(f"Slurm job ID     {job_id}")
+
+
+def _print_receipt(receipt: dict) -> None:
+    collection = receipt_collection(receipt)
+    submission = receipt.get("submission", {})
+    if not isinstance(submission, dict):
+        raise BundleError("A run receipt has an invalid submission record.")
+    print(f"Run ID           {receipt['run_id']}")
+    if submission.get("slurm_job_id"):
+        print(f"Slurm job ID     {json.dumps(submission['slurm_job_id'])}")
+    print(f"Git commit       {receipt['git_commit']}")
+    print(f"Job script       {json.dumps(receipt['job_script'])}")
+    if receipt.get("parent_run_id"):
+        print(f"Parent run ID    {json.dumps(receipt['parent_run_id'])}")
+    if collection is None:
+        print("No collected results.")
+    else:
+        print(f"Slurm state      {collection['state']}")
+    fields = (
+        ("Parameters", receipt.get("parameters")),
+        ("Input SHA-256", receipt.get("input_sha256")),
+        ("Metrics", (collection or {}).get("metrics")),
+        ("Runtime", (collection or {}).get("runtime")),
+        ("Outputs", [item["path"] for item in (collection or {}).get("artifacts", [])]),
+        ("Criteria", receipt.get("verification_criteria")),
+    )
+    for label, value in fields:
+        if value:
+            print(f"{label:16} {json.dumps(value, sort_keys=True)}")
+
+
+def _print_archived_script(reference: str) -> None:
+    script = read_archived_script(reference).decode("utf-8", errors="backslashreplace")
+    visible = "".join(
+        character if character.isprintable() or character in "\n\t" else ascii(character)[1:-1]
+        for character in script
+    )
+    print(visible, end="")
 
 
 def _print_comparison(report: dict) -> None:
@@ -159,6 +197,12 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("--out", type=Path, required=True, help="New bundle file")
     export.add_argument("--criteria", type=Path, metavar="FILE", help="Include verification criteria in the bundle")
 
+    inspect = commands.add_parser("inspect", help="Read a saved run or bundle offline.")
+    inspect.add_argument("run", help="Saved run ID or exported .h2run bundle")
+    inspector_output = inspect.add_mutually_exclusive_group()
+    inspector_output.add_argument("--json", action="store_true", help="Print the portable receipt as JSON")
+    inspector_output.add_argument("--script", action="store_true", help="Preview the verified archived job script")
+
     replay = commands.add_parser("replay", help="Replay a saved run on Hoffman2.")
     replay.add_argument("run", help="Saved run ID or exported .h2run bundle")
     replay.add_argument("--account", required=True, help="Recipient's Hoffman2 Slurm account")
@@ -250,6 +294,15 @@ def main(argv: list[str] | None = None) -> int:
             print(collect_outputs(args.run_id, args.output, metrics=args.metrics, runtime=args.runtime))
         elif args.command == "export":
             print(export_run(args.run_id, args.out, criteria_path=args.criteria))
+        elif args.command == "inspect":
+            if args.script:
+                _print_archived_script(args.run)
+            else:
+                receipt = read_run_receipt(args.run)
+                if args.json:
+                    print(json.dumps(receipt, indent=2))
+                else:
+                    _print_receipt(receipt)
         elif args.command == "diff":
             report = compare_runs(args.before, args.after)
             if args.json:
