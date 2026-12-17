@@ -22,25 +22,58 @@ from .metadata import RuntimeMetadataError
 from .metrics import MetricError
 from .model import ModelError, ask_openai, model_request, validate_recommendation
 from .parameters import ParameterError, parse_parameters
-from .replay import prepare_replay, read_archived_script, replay_job
+from .replay import PreparedReplay, prepare_replay, read_archived_script, replay_job
 from .snapshot import SnapshotError, create_snapshot
 from .status import JobStatus, WaitTimeout, job_status, job_succeeded, wait_for_job
 from .submission import HOST, SubmissionError, slurm_command, submit_job
 from .verify import verify_runs
 
 
-def _print_submission_plan(job_script: Path, account: str, parameters: dict[str, str]) -> None:
+def _print_submission_plan(
+    job_script: Path, account: str, parameters: dict[str, str], input_paths: dict[str, str], *, as_json: bool,
+) -> None:
     with TemporaryDirectory(prefix="h2run-plan-") as directory:
         receipt_path = create_snapshot(job_script, Path(directory) / "snapshot")
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
 
-    _print_snapshot_plan(receipt, account, parameters)
+    _print_snapshot_plan(receipt, account, parameters, input_paths, as_json=as_json)
 
 
-def _print_snapshot_plan(receipt: dict, account: str, parameters: dict[str, str]) -> None:
+def _print_snapshot_plan(
+    receipt: dict, account: str, parameters: dict[str, str], input_paths: dict[str, str], *,
+    as_json: bool, replay: PreparedReplay | None = None,
+) -> None:
     job_path = receipt["job_script"]
     command = slurm_command(job_path, account, "h2run-RUN_ID")
 
+    if as_json:
+        plan = {
+            "schema_version": 1,
+            "dry_run": True,
+            "host": HOST,
+            "git_commit": receipt["git_commit"],
+            "job_script": job_path,
+            "source_sha256": receipt["source_sha256"],
+            "job_script_sha256": receipt["job_script_sha256"],
+            "parameters": parameters,
+            "input_paths": input_paths,
+            "slurm_command": command,
+        }
+        if replay is not None:
+            plan.update(
+                parent_run_id=replay.parent_run_id, parameter_change=replay.parameter_change,
+                expected_input_sha256=replay.input_sha256,
+            )
+        print(json.dumps(plan, indent=2))
+        return
+
+    if replay is not None:
+        print(f"Parent run ID    {replay.parent_run_id}")
+        if replay.parameter_change is not None:
+            change = replay.parameter_change
+            before = json.dumps(change["before"])
+            after = json.dumps(change["after"])
+            print(f"Parameter change {change['name']} {before} -> {after}")
     print(f"Hoffman2 host    {HOST}")
     print(f"Git commit       {receipt['git_commit']}")
     print(f"Job script       {job_path}")
@@ -49,9 +82,18 @@ def _print_snapshot_plan(receipt: dict, account: str, parameters: dict[str, str]
     if parameters:
         print(f"Parameters       {json.dumps(parameters, sort_keys=True)}")
     print(f"Slurm command    {shlex.join(command)}")
+    if input_paths:
+        print(f"Input paths      {json.dumps(input_paths, sort_keys=True)}")
+        if replay is not None:
+            print(f"Expected SHA-256 {json.dumps(replay.input_sha256, sort_keys=True)}")
 
 
-def _print_ids(run_id: str, job_id: str) -> None:
+def _print_ids(run_id: str, job_id: str, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps({
+            "schema_version": 1, "dry_run": False, "run_id": run_id, "slurm_job_id": job_id,
+        }, indent=2))
+        return
     print(f"Run ID           {run_id}")
     print(f"Slurm job ID     {job_id}")
 
@@ -191,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("job_script", type=Path, help="Committed Slurm job script")
     submit.add_argument("--account", required=True, help="Hoffman2 Slurm account")
     submit.add_argument("--dry-run", action="store_true", help="Preview locally")
+    submit.add_argument("--json", action="store_true", help="Print the submission or preview as JSON")
     submit.add_argument(
         "--param", action="append", default=[], metavar="NAME=VALUE",
         help="Record a named setting. Repeat to supply several settings.",
@@ -233,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("run", help="Saved run ID or exported .h2run bundle")
     replay.add_argument("--account", required=True, help="Recipient's Hoffman2 Slurm account")
     replay.add_argument("--dry-run", action="store_true", help="Verify and preview locally")
+    replay.add_argument("--json", action="store_true", help="Print the submission or preview as JSON")
     replay.add_argument("--plan", type=Path, help="Saved investigation plan for a one-parameter replay")
     replay.add_argument("--before", help="Earlier run ID or .h2run bundle for the plan")
     replay.add_argument("--parameter", help="Choose a cited parameter when several changes are available")
@@ -380,29 +424,21 @@ def main(argv: list[str] | None = None) -> int:
                     prepared = prepare_replay(
                         args.run, Path(directory) / "snapshot", plan=plan, input_paths=input_paths,
                     )
-                print(f"Parent run ID    {prepared.parent_run_id}")
-                if prepared.parameter_change is not None:
-                    change = prepared.parameter_change
-                    before = json.dumps(change["before"])
-                    after = json.dumps(change["after"])
-                    print(f"Parameter change {change['name']} {before} -> {after}")
-                _print_snapshot_plan(prepared.receipt, args.account, prepared.parameters)
-                if input_paths:
-                    print(f"Input paths      {json.dumps(input_paths, sort_keys=True)}")
-                    print(f"Expected SHA-256 {json.dumps(prepared.input_sha256, sort_keys=True)}")
+                _print_snapshot_plan(
+                    prepared.receipt, args.account, prepared.parameters, input_paths,
+                    as_json=args.json, replay=prepared,
+                )
             else:
-                _print_ids(*replay_job(args.run, args.account, plan=plan, input_paths=input_paths))
+                _print_ids(*replay_job(args.run, args.account, plan=plan, input_paths=input_paths), as_json=args.json)
         else:
             parameters = parse_parameters(args.param)
             input_paths = parse_input_paths(args.input)
             if args.dry_run:
-                _print_submission_plan(args.job_script, args.account, parameters)
-                if input_paths:
-                    print(f"Input paths      {json.dumps(input_paths, sort_keys=True)}")
+                _print_submission_plan(args.job_script, args.account, parameters, input_paths, as_json=args.json)
             else:
                 _print_ids(*submit_job(
                     args.job_script, args.account, parameters=parameters, input_paths=input_paths,
-                ))
+                ), as_json=args.json)
     except (
         BundleError, CriteriaError, InputError, MetricError, ModelError, ParameterError, RuntimeMetadataError,
         SnapshotError, SubmissionError, OSError,

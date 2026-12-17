@@ -177,6 +177,20 @@ During a dry run, h2run verifies the source and job script checksums, then print
 
 Review the archived Slurm script with `h2run inspect --script` before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2.
 
+### Script a replay
+
+Use `--json` with `submit` or `replay` to get the confirmed `run_id` and `slurm_job_id` as strings. Add `--dry-run` to preview the Slurm arguments and settings as JSON before submitting. A preview has no run ID.
+
+For a smoke job bundle that includes the original result checksum, pass the returned run ID through the replay workflow.
+
+```bash
+submission=$(h2run replay ./smoke.h2run --account pi_labmate --json) &&
+replay_id=$(printf '%s\n' "$submission" | python3 -c 'import json, sys; print(json.load(sys.stdin)["run_id"])') &&
+h2run wait "$replay_id" --timeout 3600 &&
+h2run collect "$replay_id" --output results/smoke.json &&
+h2run verify ./smoke.h2run "$replay_id" --output results/smoke.json
+```
+
 ### Verify a replay
 
 Collect the same results from each run, then use `verify` to check the recorded outputs offline. For the smoke job, collect `results/smoke.json` before exporting the original and again after the replay finishes. Replace `replay-id` with the new run ID.

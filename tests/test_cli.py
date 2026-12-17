@@ -81,6 +81,20 @@ class SnapshotCliTests(unittest.TestCase):
         self.assertIn("sbatch --parsable --account=pi_example --job-name=h2run-RUN_ID ./job.slurm", result.stdout)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+        result = self.run_cli(
+            "submit", self.job, "--account", "pi_example", "--param", "SEED=42", "--dry-run", "--json", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertTrue(plan["dry_run"])
+        self.assertNotIn("run_id", plan)
+        self.assertEqual(plan["parameters"], {"SEED": "42"})
+        self.assertEqual(plan["slurm_command"], [
+            "sbatch", "--parsable", "--account=pi_example", "--job-name=h2run-RUN_ID", "./job.slurm",
+        ])
+        self.assertFalse(local_runs.exists())
+        self.assertFalse((remote / "ssh.log").exists())
+
     def fake_cluster(self, mode="normal"):
         local_home = self.root / "laptop"
         remote_home = self.root / "hoffman2"
@@ -169,14 +183,15 @@ print(output)
 
     def test_submit_stages_and_records_the_job_id(self):
         env, local_runs, remote = self.fake_cluster()
-        result = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        result = self.run_cli("submit", self.job, "--account", "pi_example", "--json", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         run, = local_runs.iterdir()
         record = json.loads((run / "submission.json").read_text())
         remote_run = remote / ".h2run" / "runs" / run.name
         called = json.loads((remote / "sbatch.json").read_text())
-        self.assertIn(run.name, result.stdout)
-        self.assertIn("12345", result.stdout)
+        self.assertEqual(json.loads(result.stdout), {
+            "schema_version": 1, "dry_run": False, "run_id": run.name, "slurm_job_id": "12345",
+        })
         self.assertEqual(record["state"], "submitted")
         self.assertEqual(record["slurm_job_id"], "12345")
         self.assertEqual(record["slurm_cluster"], "testcluster")
@@ -241,10 +256,18 @@ print(output)
         preview = self.run_cli(*replay, "--input", f"TRAINING={mapped}", "--dry-run", env=env)
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertIn(digests["TRAINING"], preview.stdout)
+        json_preview = self.run_cli(*replay, "--input", f"TRAINING={mapped}", "--dry-run", "--json", env=env)
+        self.assertEqual(json_preview.returncode, 0, json_preview.stderr)
+        plan = json.loads(json_preview.stdout)
+        self.assertTrue(plan["dry_run"])
+        self.assertEqual(plan["parent_run_id"], before.name)
+        self.assertEqual(plan["expected_input_sha256"], digests)
+        self.assertEqual(plan["input_paths"], {"TRAINING": str(mapped), "META": str(metadata)})
         self.assertFalse((recipient / "ssh.log").exists())
 
-        mismatch = self.run_cli(*replay, "--input", f"TRAINING={mapped}", env=env)
+        mismatch = self.run_cli(*replay, "--input", f"TRAINING={mapped}", "--json", env=env)
         self.assertEqual(mismatch.returncode, 1)
+        self.assertEqual(mismatch.stdout, "")
         self.assertIn("SHA-256 mismatch for input TRAINING", mismatch.stderr)
         self.assertFalse((recipient / "sbatch.json").exists())
         rejected, = set(local_runs.iterdir()) - {before}
@@ -253,9 +276,13 @@ print(output)
         self.assertIsNone(rejected_record["input_sha256"])
 
         mapped.write_bytes(original.read_bytes())
-        accepted = self.run_cli(*replay, "--input", f"TRAINING={mapped}", env=env)
+        accepted = self.run_cli(*replay, "--input", f"TRAINING={mapped}", "--json", env=env)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         after, = set(local_runs.iterdir()) - {before, rejected}
+        result = json.loads(accepted.stdout)
+        self.assertEqual(result["run_id"], after.name)
+        self.assertEqual(result["slurm_job_id"], "12345")
+        self.assertFalse(result["dry_run"])
         self.assertEqual((recipient / "ssh.log").read_text().splitlines(), ["stage", "stage", "submit"])
         replay_record = json.loads((after / "submission.json").read_text())
         self.assertEqual(replay_record["input_sha256"], digests)
@@ -268,6 +295,9 @@ print(output)
             (source / "result.txt").write_text("same result")
             env["TEST_REMOTE_HOME"] = str(cluster)
             env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
+            if run == after:
+                waited = self.run_cli("wait", result["run_id"], "--timeout", "10", env=env)
+                self.assertEqual(waited.returncode, 0, waited.stderr)
             collected = self.run_cli("collect", run.name, "--output", "result.txt", env=env)
             self.assertEqual(collected.returncode, 0, collected.stderr)
 
@@ -1090,6 +1120,11 @@ print(output)
         preview = self.run_cli(*args, "--parameter", "SEED", "--dry-run", env=env)
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertIn('Parameter change SEED "43" -> "42"', preview.stdout)
+        structured = self.run_cli(*args, "--parameter", "SEED", "--dry-run", "--json", env=env)
+        self.assertEqual(structured.returncode, 0, structured.stderr)
+        self.assertEqual(json.loads(structured.stdout)["parameter_change"], {
+            "name": "SEED", "before": "43", "after": "42", "reference_run_id": before.name,
+        })
         self.assertEqual(calls.read_text(), original_calls)
         self.assertEqual(set(before.parent.iterdir()), {before, after})
 
