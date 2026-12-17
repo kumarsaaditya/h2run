@@ -96,6 +96,14 @@ Use the h2run ID from `submit` to see whether the job is queued, running, or fin
 h2run status run-a
 ```
 
+Use `wait` in a replay script when the next step depends on successful job completion.
+
+```bash
+h2run wait replay-id --timeout 3600
+```
+
+The default interval is 30 seconds. Use `--interval` to set a different interval in seconds. The command prints status changes and returns 0 for a successful job, 1 for a failed job or lookup error, and 124 when the optional timeout expires. You can resume waiting for the same run after a timeout or interruption. [Slurm job states](https://slurm.schedmd.com/job_state_codes.html)
+
 ## Collect job outputs
 
 After Slurm reports a finished state, collect the files you want to keep. Replace `run-a` and `12345` with the h2run and Slurm IDs from `submit`.

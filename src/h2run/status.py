@@ -1,8 +1,11 @@
-"""Look up a Hoffman2 job and reconcile lost submission acknowledgments."""
+"""Look up and wait for Hoffman2 jobs."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import re
+from subprocess import TimeoutExpired
+from time import monotonic, sleep
 
 from .submission import (
     SubmissionError,
@@ -13,6 +16,12 @@ from .submission import (
     save_submission_record,
     ssh_error,
 )
+
+
+_FINISHED_STATES = {
+    "BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED",
+    "NODE_FAIL", "OUT_OF_MEMORY", "TIMEOUT",
+}
 
 
 _STATUS = """\
@@ -55,6 +64,18 @@ class JobStatus:
     detail: str = ""
     exit_code: str | None = None
 
+    @property
+    def finished(self) -> bool:
+        return self.state.split(maxsplit=1)[0] in _FINISHED_STATES
+
+
+class WaitTimeout(SubmissionError):
+    """The wait deadline passed before a final status was observed."""
+
+
+def job_succeeded(state: str, exit_code: str | None) -> bool:
+    return state == "COMPLETED" and exit_code in (None, "0:0")
+
 
 @dataclass(frozen=True)
 class SchedulerJob:
@@ -79,7 +100,7 @@ def _jobs(lines: list[str], prefix: str, job_name: str) -> dict[str, SchedulerJo
     return jobs
 
 
-def job_status(run_id: str) -> JobStatus:
+def job_status(run_id: str, *, timeout: float | None = None) -> JobStatus:
     """Return the scheduler status for a locally recorded run."""
     record = load_submission_record(run_id)
     path = run_directory(run_id) / "submission.json"
@@ -99,7 +120,7 @@ def job_status(run_id: str) -> JobStatus:
     # Include the previous day so clock skew cannot hide a recent submission.
     start = (created - timedelta(days=1)).date().isoformat()
     job_name = record["slurm_job_name"]
-    result = run_ssh(_STATUS, run_id, start, job_id or "")
+    result = run_ssh(_STATUS, run_id, start, job_id or "", timeout=timeout)
     if result.returncode:
         raise SubmissionError(f"Status lookup failed for run {run_id}. {ssh_error(result)}")
 
@@ -136,3 +157,28 @@ def job_status(run_id: str) -> JobStatus:
         return JobStatus(job_id, job.state, exit_code=exit_code)
     detail = "Slurm has no status for this job yet." if complete else "Scheduler lookup was incomplete."
     return JobStatus(job_id, "UNKNOWN", detail)
+
+
+def wait_for_job(
+    run_id: str, *, interval: float, timeout: float | None = None,
+    on_change: Callable[[JobStatus], None] | None = None,
+) -> JobStatus:
+    """Poll the recorded run until it reaches a final state or the wait expires."""
+    deadline = None if timeout is None else monotonic() + timeout
+    previous = None
+    while True:
+        remaining = None if deadline is None else deadline - monotonic()
+        if remaining is not None and remaining <= 0:
+            break
+        try:
+            status = job_status(run_id, timeout=remaining)
+        except TimeoutExpired:
+            break
+        if status != previous and on_change is not None:
+            on_change(status)
+        if status.finished or status.state == "STAGING_FAILED":
+            return status
+        previous = status
+        delay = interval if deadline is None else min(interval, max(0, deadline - monotonic()))
+        sleep(delay)
+    raise WaitTimeout(f"Timed out waiting for run {run_id}.")

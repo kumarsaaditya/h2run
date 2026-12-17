@@ -11,14 +11,10 @@ from uuid import uuid4
 
 from .metadata import read_runtime
 from .metrics import read_metrics
-from .status import job_status
+from .status import job_status, job_succeeded
 from .submission import SubmissionError, run_directory, ssh_command
 
 
-_FINISHED = {
-    "BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED",
-    "NODE_FAIL", "OUT_OF_MEMORY", "TIMEOUT",
-}
 _OUTPUT_MARKER = b"\nH2RUN_OUTPUTS_V1\n"
 
 _DOWNLOAD = """\
@@ -38,7 +34,7 @@ tar -cf - -- "$@"
 
 
 def collection_succeeded(collection: dict) -> bool:
-    return collection["state"] == "COMPLETED" and collection["exit_code"] in (None, "0:0")
+    return job_succeeded(collection["state"], collection["exit_code"])
 
 
 def output_paths(outputs: list[str]) -> list[str]:
@@ -110,7 +106,7 @@ def collect_outputs(
         if metadata_path is not None and metadata_path not in paths:
             paths.append(metadata_path)
     status = job_status(run_id)
-    if status.job_id is None or status.state.split(maxsplit=1)[0] not in _FINISHED:
+    if status.job_id is None or not status.finished:
         raise SubmissionError(
             f"Run {run_id} is {status.state}. Collect outputs after Slurm reports a finished state."
         )

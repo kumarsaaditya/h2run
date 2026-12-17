@@ -382,6 +382,24 @@ print(output)
                 self.assertEqual(record["state"], "submission_unknown")
                 self.assertNotIn("slurm_job_id", record)
 
+    def test_wait_returns_the_scheduler_outcome_without_submitting_again(self):
+        env, run, remote_run = self.interrupt_submission()
+        env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
+        completed = self.run_cli("wait", run.name, "--timeout", "10", env=env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("COMPLETED", completed.stdout)
+        self.assertIn("0:0", completed.stdout)
+        record = json.loads((run / "submission.json").read_text())
+        self.assertEqual(record["slurm_job_id"], "12345")
+
+        env["TEST_SACCT"] = f"12345|h2run-{run.name}|CANCELLED by 1000|testcluster|0:15"
+        cancelled = self.run_cli("wait", run.name, env=env)
+        self.assertEqual(cancelled.returncode, 1, cancelled.stderr)
+        self.assertIn("CANCELLED by 1000", cancelled.stdout)
+        self.assertEqual((remote_run.parents[2] / "ssh.log").read_text().splitlines(), [
+            "stage", "submit", "status", "status",
+        ])
+
     def test_collect_copies_selected_outputs_and_records_checksums(self):
         env, run, source = self.completed_run()
         expected = {"results/smoke data.json": b'{"score": 1}\n', "slurm-12345.out": b"\x00\xff output\r\n"}

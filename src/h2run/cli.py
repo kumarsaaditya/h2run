@@ -2,7 +2,9 @@
 
 import argparse
 from decimal import Decimal
+from functools import partial
 import json
+from math import isfinite
 from pathlib import Path
 import shlex
 import sys
@@ -22,7 +24,7 @@ from .model import ModelError, ask_openai, model_request, validate_recommendatio
 from .parameters import ParameterError, parse_parameters
 from .replay import prepare_replay, read_archived_script, replay_job
 from .snapshot import SnapshotError, create_snapshot
-from .status import job_status
+from .status import JobStatus, WaitTimeout, job_status, job_succeeded, wait_for_job
 from .submission import HOST, SubmissionError, slurm_command, submit_job
 from .verify import verify_runs
 
@@ -52,6 +54,18 @@ def _print_snapshot_plan(receipt: dict, account: str, parameters: dict[str, str]
 def _print_ids(run_id: str, job_id: str) -> None:
     print(f"Run ID           {run_id}")
     print(f"Slurm job ID     {job_id}")
+
+
+def _print_job_status(run_id: str, result: JobStatus) -> None:
+    lines = [f"Run ID           {run_id}"]
+    if result.job_id:
+        lines.append(f"Slurm job ID     {result.job_id}")
+    lines.append(f"State            {result.state}")
+    if result.exit_code is not None:
+        lines.append(f"Exit code        {result.exit_code}")
+    if result.detail:
+        lines.append(result.detail)
+    print("\n".join(lines), flush=True)
 
 
 def _print_receipt(receipt: dict) -> None:
@@ -152,6 +166,13 @@ def _absolute_tolerance(value: str) -> Decimal:
         raise argparse.ArgumentTypeError(f"--atol {error}") from error
 
 
+def _positive_seconds(value: str) -> float:
+    seconds = float(value)
+    if not isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("Supply a finite number of seconds greater than zero.")
+    return seconds
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="h2run", description="Create reproducible research run receipts."
@@ -181,6 +202,11 @@ def main(argv: list[str] | None = None) -> int:
 
     status = commands.add_parser("status", help="Look up a submitted Hoffman2 run.")
     status.add_argument("run_id", help="Run ID printed by h2run submit")
+
+    wait = commands.add_parser("wait", help="Wait for a submitted Hoffman2 run to finish.")
+    wait.add_argument("run_id", help="Run ID printed by submit or replay")
+    wait.add_argument("--interval", type=_positive_seconds, default=30.0, help="Seconds between checks (default 30)")
+    wait.add_argument("--timeout", type=_positive_seconds, help="Maximum seconds to wait")
 
     collect = commands.add_parser("collect", help="Download outputs from a finished run.")
     collect.add_argument("run_id", help="Run ID printed by h2run submit")
@@ -281,15 +307,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "snapshot":
             print(create_snapshot(args.job_script, args.out))
         elif args.command == "status":
-            result = job_status(args.run_id)
-            print(f"Run ID           {args.run_id}")
-            if result.job_id:
-                print(f"Slurm job ID     {result.job_id}")
-            print(f"State            {result.state}")
-            if result.exit_code is not None:
-                print(f"Exit code        {result.exit_code}")
-            if result.detail:
-                print(result.detail)
+            _print_job_status(args.run_id, job_status(args.run_id))
+        elif args.command == "wait":
+            try:
+                result = wait_for_job(
+                    args.run_id, interval=args.interval, timeout=args.timeout,
+                    on_change=partial(_print_job_status, args.run_id),
+                )
+            except WaitTimeout as error:
+                print(f"h2run: {error}", file=sys.stderr)
+                return 124
+            except KeyboardInterrupt:
+                print(f"h2run: stopped waiting for run {args.run_id}.", file=sys.stderr)
+                return 130
+            return int(not job_succeeded(result.state, result.exit_code))
         elif args.command == "collect":
             print(collect_outputs(args.run_id, args.output, metrics=args.metrics, runtime=args.runtime))
         elif args.command == "export":

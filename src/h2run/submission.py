@@ -76,13 +76,16 @@ def ssh_command(script: str, *args: str) -> list[str]:
     return ["ssh", HOST, shlex.join(["sh", "-c", script, "h2run", *args])]
 
 
-def run_ssh(script: str, *args: str, stdin: BinaryIO | None = None) -> subprocess.CompletedProcess[str]:
+def run_ssh(
+    script: str, *args: str, stdin: BinaryIO | None = None, timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ssh_command(script, *args),
         stdin=subprocess.DEVNULL if stdin is None else stdin,
         capture_output=True,
         text=True,
         errors="replace",
+        timeout=timeout,
     )
 
 
