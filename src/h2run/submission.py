@@ -93,8 +93,12 @@ def ssh_error(result: subprocess.CompletedProcess[str]) -> str:
     return result.stderr.strip() or f"SSH exited with status {result.returncode}."
 
 
+def runs_directory() -> Path:
+    return Path.home() / ".h2run" / "runs"
+
+
 def run_directory(run_id: str) -> Path:
-    return Path.home() / ".h2run" / "runs" / run_id
+    return runs_directory() / run_id
 
 
 def is_run_id(value: object) -> bool:

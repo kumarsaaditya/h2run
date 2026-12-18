@@ -323,6 +323,19 @@ print(output)
         from_file = self.run_cli("verify", bundle, after.name, "--criteria", criteria, "--json", env=env)
         self.assertEqual(from_file.returncode, 0, from_file.stderr)
         self.assertEqual(json.loads(from_file.stdout)["checks"], report["checks"])
+        history = self.run_cli("runs", "--json", env=env)
+        self.assertEqual(history.returncode, 0, history.stderr)
+        rows = json.loads(history.stdout)["runs"]
+        self.assertEqual([row["run_id"] for row in rows], [after.name, rejected.name, before.name])
+        self.assertEqual(rows[0]["parent_run_id"], before.name)
+        self.assertEqual(rows[0]["collection"]["state"], "COMPLETED")
+        self.assertEqual(rows[1]["submission_state"], "staging_failed")
+        self.assertIsNone(rows[1]["slurm_job_id"])
+        self.assertIsNone(rows[1]["collection"])
+        text_history = self.run_cli("runs", env=env)
+        self.assertEqual(text_history.returncode, 0, text_history.stderr)
+        self.assertIn(f"replay of {before.name}", text_history.stdout)
+        self.assertIn("last collected state COMPLETED", text_history.stdout)
         self.assertEqual(ssh_log.read_text(), calls)
 
     def test_corrupt_archive_stops_before_sbatch(self):
@@ -411,6 +424,30 @@ print(output)
                 record = json.loads((run / "submission.json").read_text())
                 self.assertEqual(record["state"], "submission_unknown")
                 self.assertNotIn("slurm_job_id", record)
+
+    def test_runs_reports_unreadable_records_and_keeps_other_runs_visible(self):
+        env, local_runs, remote = self.fake_cluster()
+        empty = self.run_cli("runs", "--json", env=env)
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        self.assertEqual(json.loads(empty.stdout), {"schema_version": 1, "runs": [], "unreadable_runs": []})
+        self.assertFalse(local_runs.exists())
+        self.assertFalse((remote / "ssh.log").exists())
+
+        submitted = self.run_cli("submit", self.job, "--account", "pi_example", "--json", env=env)
+        self.assertEqual(submitted.returncode, 0, submitted.stderr)
+        submitted_run_id = json.loads(submitted.stdout)["run_id"]
+        damaged = local_runs / ("a" * 32)
+        damaged.mkdir()
+        (damaged / "submission.json").write_text("{")
+        (local_runs / ("b" * 32)).mkdir()
+
+        calls = (remote / "ssh.log").read_text()
+        result = self.run_cli("runs", "--json", env=env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        history = json.loads(result.stdout)
+        self.assertEqual([row["run_id"] for row in history["runs"]], [submitted_run_id])
+        self.assertEqual([row["run_id"] for row in history["unreadable_runs"]], [damaged.name])
+        self.assertEqual((remote / "ssh.log").read_text(), calls)
 
     def test_wait_returns_the_scheduler_outcome_without_submitting_again(self):
         env, run, remote_run = self.interrupt_submission()

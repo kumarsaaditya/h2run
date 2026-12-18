@@ -12,11 +12,11 @@ from zlib import error as CompressionError
 from .collection import collection_succeeded, output_paths
 from .criteria import VerificationCriteria, read_criteria
 from .inputs import validate_input_digests
-from .metadata import decode_json_document, validate_runtime
-from .metrics import validate_metrics
-from .parameters import validate_parameters
+from .metadata import RuntimeMetadataError, decode_json_document, validate_runtime
+from .metrics import MetricError, validate_metrics
+from .parameters import ParameterError, validate_parameters
 from .snapshot import script_sha256, stream_sha256
-from .submission import is_run_id, load_submission_record, run_directory
+from .submission import SubmissionError, is_run_id, load_submission_record, run_directory, runs_directory
 
 
 class BundleError(Exception):
@@ -175,8 +175,7 @@ def read_bundle_receipt(bundle: ZipFile) -> dict:
     return data
 
 
-def load_run_receipt(run_id: str) -> dict:
-    """Assemble a portable receipt from a locally saved run."""
+def _local_receipt(run_id: str) -> tuple[dict, dict]:
     submission = load_submission_record(run_id)
     directory = run_directory(run_id)
     source = _read_receipt(directory / "receipt.json")
@@ -209,12 +208,18 @@ def load_run_receipt(run_id: str) -> dict:
     }
 
     parent = submission.get("parent_run_id")
-    if "input_sha256" in submission:
-        receipt["input_sha256"] = validate_input_digests(submission["input_sha256"])
     if parent is not None:
         if not _matches(parent, r"[a-f0-9]{32}"):
             raise BundleError("The saved parent run ID is invalid.")
         receipt["parent_run_id"] = parent
+    return receipt, submission
+
+
+def load_run_receipt(run_id: str) -> dict:
+    """Assemble a portable receipt from a locally saved run."""
+    receipt, submission = _local_receipt(run_id)
+    if "input_sha256" in submission:
+        receipt["input_sha256"] = validate_input_digests(submission["input_sha256"])
 
     change = submission.get("parameter_change")
     if change is not None:
@@ -233,6 +238,45 @@ def load_run_receipt(run_id: str) -> dict:
         }
 
     return receipt
+
+
+def list_runs() -> dict:
+    """Summarize saved runs without opening source archives or contacting Slurm."""
+    try:
+        directories = sorted(runs_directory().iterdir())
+    except FileNotFoundError:
+        directories = []
+
+    runs = []
+    unreadable = []
+    for directory in directories:
+        run_id = directory.name
+        if not is_run_id(run_id):
+            continue
+        try:
+            if not (directory / "submission.json").exists():
+                continue
+            receipt, _ = _local_receipt(run_id)
+        except (BundleError, MetricError, ParameterError, RuntimeMetadataError, SubmissionError, OSError) as error:
+            unreadable.append({"run_id": run_id, "error": str(error)})
+            continue
+
+        submission = receipt["submission"]
+        collection = receipt["collection"]
+        runs.append({
+            "run_id": run_id,
+            "created_at": _timestamp(submission["created_at"]).isoformat(),
+            "job_script": receipt["job_script"],
+            "submission_state": submission["state"],
+            "slurm_job_id": submission["slurm_job_id"],
+            "parent_run_id": receipt.get("parent_run_id"),
+            "collection": None if collection is None else {
+                key: collection[key] for key in ("collection_id", "collected_at", "state", "exit_code")
+            },
+        })
+
+    runs.sort(key=lambda run: (_timestamp(run["created_at"]), run["run_id"]), reverse=True)
+    return {"schema_version": 1, "runs": runs, "unreadable_runs": unreadable}
 
 
 def _check_baseline_evidence(receipt: dict, criteria: VerificationCriteria) -> None:

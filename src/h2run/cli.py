@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import __version__
-from .bundle import BundleError, export_run, receipt_collection
+from .bundle import BundleError, export_run, list_runs, receipt_collection
 from .collection import collect_outputs
 from .controlled import ReplayPlan
 from .criteria import CriteriaError, parse_tolerance, read_criteria
@@ -108,6 +108,23 @@ def _print_job_status(run_id: str, result: JobStatus) -> None:
     if result.detail:
         lines.append(result.detail)
     print("\n".join(lines), flush=True)
+
+
+def _print_run_history(report: dict) -> None:
+    if not report["runs"] and not report["unreadable_runs"]:
+        print("No saved runs.")
+    for run in report["runs"]:
+        print(f"{run['created_at']}  {run['run_id']}  {json.dumps(run['job_script'])}")
+        details = [run["submission_state"]]
+        if run["slurm_job_id"] is not None:
+            details.append(f"Slurm job {run['slurm_job_id']}")
+        if run["collection"] is not None:
+            details.append(f"last collected state {run['collection']['state']}")
+        if run["parent_run_id"] is not None:
+            details.append(f"replay of {run['parent_run_id']}")
+        print("  " + " | ".join(details))
+    for item in report["unreadable_runs"]:
+        print(f"h2run: could not read run {item['run_id']}. {item['error']}", file=sys.stderr)
 
 
 def _print_receipt(receipt: dict) -> None:
@@ -246,6 +263,9 @@ def main(argv: list[str] | None = None) -> int:
     status = commands.add_parser("status", help="Look up a submitted Hoffman2 run.")
     status.add_argument("run_id", help="Run ID printed by h2run submit")
 
+    runs = commands.add_parser("runs", help="List locally saved runs and their recorded outcomes.")
+    runs.add_argument("--json", action="store_true", help="Print machine-readable run history")
+
     wait = commands.add_parser("wait", help="Wait for a submitted Hoffman2 run to finish.")
     wait.add_argument("run_id", help="Run ID printed by submit or replay")
     wait.add_argument("--interval", type=_positive_seconds, default=30.0, help="Seconds between checks (default 30)")
@@ -352,6 +372,13 @@ def main(argv: list[str] | None = None) -> int:
             print(create_snapshot(args.job_script, args.out))
         elif args.command == "status":
             _print_job_status(args.run_id, job_status(args.run_id))
+        elif args.command == "runs":
+            report = list_runs()
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                _print_run_history(report)
+            return int(bool(report["unreadable_runs"]))
         elif args.command == "wait":
             try:
                 result = wait_for_job(

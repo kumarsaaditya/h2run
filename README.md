@@ -90,6 +90,15 @@ Replay requires a path for each original input and stops before Slurm submission
 
 ## Check a run
 
+Use `runs` to find local run IDs, newest first. It shows the saved submission state, the last collected outcome, and the parent run for a replay.
+
+```bash
+h2run runs
+h2run runs --json
+```
+
+The command reads local receipts offline. If a record is unreadable, it shows the other runs and returns status 1. The JSON report includes those errors under `unreadable_runs`.
+
 Use the h2run ID from `submit` to see whether the job is queued, running, or finished. If SSH dropped during submission, `status` checks the remote acknowledgment, queue, and accounting records for the original job ID. When the lookup is inconclusive, the run stays `SUBMISSION_UNKNOWN` so you can check again after Slurm accounting catches up. [Slurm queue reference](https://slurm.schedmd.com/squeue.html) · [Slurm accounting reference](https://slurm.schedmd.com/sacct.html)
 
 ```bash
