@@ -254,6 +254,17 @@ When a plan cites several changed parameters, add `--parameter NAME` to choose o
 
 h2run checks both receipts against the saved comparison. It restores the selected parameter to its earlier value or removes it if it was absent, using the after run's archived source and other recorded parameters. The new receipt records the applied change and links to the after run.
 
+### Trace a replay's lineage
+
+`lineage` shows the selected run followed by its recorded parents. Each entry includes collected metrics when available. For a controlled replay, it also shows the parameter change and which run supplied the earlier value.
+
+```bash
+h2run lineage replay-id
+h2run lineage ./replay.h2run --ancestor ./parent.h2run --json
+```
+
+Lineage runs offline. Repeat `--ancestor` to provide shared receipts from other machines. If a parent receipt is unavailable, the command shows the chain it could trace. The JSON report records the missing ID under `missing_parent_run_id`.
+
 ## Classifier regression demo
 
 The [classifier example](examples/classifier/README.md) uses a fixed test set to show a reproducible accuracy drop. Submit both variants, generate an investigation plan, then replay with one parameter restored and compare the three results. The example also runs locally with the Python standard library.

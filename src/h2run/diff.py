@@ -13,7 +13,7 @@ _SOURCE_FIELDS = ("git_commit", "job_script", "job_script_sha256", "source_sha25
 _SUBMISSION_STATES = ("staging", "staging_failed", "submission_unknown", "submitted")
 
 
-def read_run_receipt(reference: str) -> dict:
+def read_run_receipt(reference: str | Path) -> dict:
     if is_run_id(reference):
         return load_run_receipt(reference)
     try:

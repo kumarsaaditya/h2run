@@ -215,28 +215,30 @@ def _local_receipt(run_id: str) -> tuple[dict, dict]:
     return receipt, submission
 
 
+def validate_parameter_change(change: object, parameters: dict[str, str]) -> dict | None:
+    if change is None:
+        return None
+    if (
+        not isinstance(change, dict)
+        or not is_run_id(change.get("reference_run_id"))
+        or not _matches(change.get("name"), r"[A-Za-z_][A-Za-z0-9_.-]*")
+        or not {"before", "after"} <= change.keys()
+        or any(change[key] is not None and not isinstance(change[key], str) for key in ("before", "after"))
+        or change["before"] == change["after"]
+        or change["after"] != parameters.get(change["name"])
+    ):
+        raise BundleError("The saved replay parameter change is invalid.")
+    return {key: change[key] for key in ("name", "before", "after", "reference_run_id")}
+
+
 def load_run_receipt(run_id: str) -> dict:
     """Assemble a portable receipt from a locally saved run."""
     receipt, submission = _local_receipt(run_id)
     if "input_sha256" in submission:
         receipt["input_sha256"] = validate_input_digests(submission["input_sha256"])
-
-    change = submission.get("parameter_change")
+    change = validate_parameter_change(submission.get("parameter_change"), receipt["parameters"])
     if change is not None:
-        if (
-            not isinstance(change, dict)
-            or not is_run_id(change.get("reference_run_id"))
-            or not _matches(change.get("name"), r"[A-Za-z_][A-Za-z0-9_.-]*")
-            or not {"before", "after"} <= change.keys()
-            or any(change[key] is not None and not isinstance(change[key], str) for key in ("before", "after"))
-            or change["before"] == change["after"]
-            or change["after"] != receipt["parameters"].get(change["name"])
-        ):
-            raise BundleError("The saved replay parameter change is invalid.")
-        receipt["parameter_change"] = {
-            key: change[key] for key in ("name", "before", "after", "reference_run_id")
-        }
-
+        receipt["parameter_change"] = change
     return receipt
 
 

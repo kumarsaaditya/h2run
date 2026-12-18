@@ -18,6 +18,7 @@ from .criteria import CriteriaError, parse_tolerance, read_criteria
 from .diff import compare_runs, read_run_receipt
 from .explain import investigation_output_path, plan_investigation, save_investigation
 from .inputs import InputError, parse_input_paths
+from .lineage import run_lineage
 from .metadata import RuntimeMetadataError
 from .metrics import MetricError
 from .model import ModelError, ask_openai, model_request, validate_recommendation
@@ -125,6 +126,24 @@ def _print_run_history(report: dict) -> None:
         print("  " + " | ".join(details))
     for item in report["unreadable_runs"]:
         print(f"h2run: could not read run {item['run_id']}. {item['error']}", file=sys.stderr)
+
+
+def _print_lineage(report: dict) -> None:
+    for index, run in enumerate(report["runs"]):
+        label = "Run" if index == 0 else "Parent"
+        print(f"{label:7}{run['run_id']}  {json.dumps(run['job_script'])}")
+        change = run["parameter_change"]
+        if change is not None:
+            before = json.dumps(change["before"])
+            after = json.dumps(change["after"])
+            print(f"  Parameter {change['name']}  {before} -> {after}  (reference {change['reference_run_id']})")
+        collection = run["collection"]
+        if collection is not None:
+            print(f"  Last collected state  {collection['state']}")
+            if collection["metrics"]:
+                print(f"  Metrics  {json.dumps(collection['metrics'], sort_keys=True)}")
+    if report["missing_parent_run_id"] is not None:
+        print(f"Parent receipt unavailable for run {report['missing_parent_run_id']}.")
 
 
 def _print_receipt(receipt: dict) -> None:
@@ -266,6 +285,14 @@ def main(argv: list[str] | None = None) -> int:
     runs = commands.add_parser("runs", help="List locally saved runs and their recorded outcomes.")
     runs.add_argument("--json", action="store_true", help="Print machine-readable run history")
 
+    lineage = commands.add_parser("lineage", help="Follow recorded replay parents offline.")
+    lineage.add_argument("run", help="Saved run ID or exported .h2run bundle")
+    lineage.add_argument(
+        "--ancestor", action="append", default=[], type=Path, metavar="BUNDLE",
+        help="Include a shared ancestor bundle. Repeat for multiple ancestors.",
+    )
+    lineage.add_argument("--json", action="store_true", help="Print a machine-readable replay lineage")
+
     wait = commands.add_parser("wait", help="Wait for a submitted Hoffman2 run to finish.")
     wait.add_argument("run_id", help="Run ID printed by submit or replay")
     wait.add_argument("--interval", type=_positive_seconds, default=30.0, help="Seconds between checks (default 30)")
@@ -379,6 +406,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_run_history(report)
             return int(bool(report["unreadable_runs"]))
+        elif args.command == "lineage":
+            report = run_lineage(args.run, args.ancestor)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                _print_lineage(report)
         elif args.command == "wait":
             try:
                 result = wait_for_job(

@@ -336,6 +336,11 @@ print(output)
         self.assertEqual(text_history.returncode, 0, text_history.stderr)
         self.assertIn(f"replay of {before.name}", text_history.stdout)
         self.assertIn("last collected state COMPLETED", text_history.stdout)
+        lineage = self.run_cli("lineage", after.name, "--json", env=env)
+        self.assertEqual(lineage.returncode, 0, lineage.stderr)
+        chain = json.loads(lineage.stdout)
+        self.assertEqual([row["run_id"] for row in chain["runs"]], [after.name, before.name])
+        self.assertIsNone(chain["missing_parent_run_id"])
         self.assertEqual(ssh_log.read_text(), calls)
 
     def test_corrupt_archive_stops_before_sbatch(self):
@@ -1193,6 +1198,23 @@ print(output)
         self.assertEqual(result.returncode, 0, result.stderr)
         with ZipFile(exported) as bundle:
             self.assertEqual(json.loads(bundle.read("receipt.json"))["parameter_change"], change)
+
+        partial = self.run_cli("lineage", exported, "--json", env=env)
+        self.assertEqual(partial.returncode, 0, partial.stderr)
+        report = json.loads(partial.stdout)
+        self.assertEqual([row["run_id"] for row in report["runs"]], [run.name])
+        self.assertEqual(report["missing_parent_run_id"], after.name)
+
+        complete = self.run_cli("lineage", exported, "--ancestor", later_bundle, "--json", env=env)
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        report = json.loads(complete.stdout)
+        self.assertEqual([row["run_id"] for row in report["runs"]], [run.name, after.name])
+        self.assertIsNone(report["missing_parent_run_id"])
+        self.assertEqual(report["runs"][0]["parameter_change"], change)
+        text_lineage = self.run_cli("lineage", exported, "--ancestor", later_bundle, env=env)
+        self.assertEqual(text_lineage.returncode, 0, text_lineage.stderr)
+        self.assertIn('Parameter SEED  "43" -> "42"', text_lineage.stdout)
+        self.assertEqual((remote / "ssh.log").read_text().splitlines(), ["stage", "submit"])
 
     def test_dirty_tree_does_not_publish_a_snapshot(self):
         self.job.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
