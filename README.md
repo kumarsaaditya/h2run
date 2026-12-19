@@ -186,19 +186,32 @@ During a dry run, h2run verifies the source and job script checksums, then print
 
 Review the archived Slurm script with `h2run inspect --script` before submitting it. If the script reads external data, make those inputs available at the paths it expects on Hoffman2.
 
-### Script a replay
+### Run the smoke handoff
 
-Use `--json` with `submit` or `replay` to get the confirmed `run_id` and `slurm_job_id` as strings. Add `--dry-run` to preview the Slurm arguments and settings as JSON before submitting. A preview has no run ID.
+From a clean checkout, submit the smoke job under your Slurm account. Collect its result and export the baseline with the included exact-output check.
 
-For a smoke job bundle that includes the original result checksum, pass the returned run ID through the replay workflow.
+```bash
+baseline=$(h2run submit examples/smoke/job.slurm --account pi_example --json) &&
+baseline_id=$(printf '%s\n' "$baseline" | python3 -c 'import json, sys; print(json.load(sys.stdin)["run_id"])') &&
+h2run wait "$baseline_id" --timeout 3600 &&
+h2run collect "$baseline_id" --output results/smoke.json &&
+mkdir -p .h2run &&
+h2run export "$baseline_id" --out .h2run/smoke.h2run --criteria examples/smoke/verification.json
+```
+
+Share `.h2run/smoke.h2run` with your labmate. From the directory where they saved the bundle, they can submit under their own account and verify the result using the bundled check.
 
 ```bash
 submission=$(h2run replay ./smoke.h2run --account pi_labmate --json) &&
 replay_id=$(printf '%s\n' "$submission" | python3 -c 'import json, sys; print(json.load(sys.stdin)["run_id"])') &&
 h2run wait "$replay_id" --timeout 3600 &&
 h2run collect "$replay_id" --output results/smoke.json &&
-h2run verify ./smoke.h2run "$replay_id" --output results/smoke.json
+h2run verify ./smoke.h2run "$replay_id" --json
 ```
+
+`verify` reports `"verified": true` when the collected result matches the bundled checksum and size. For a pilot, record how long the replay took and which steps needed help.
+
+Use `--json` with `submit` or `replay` to get the confirmed `run_id` and `slurm_job_id` as strings. Add `--dry-run` to preview the Slurm arguments and settings as JSON.
 
 ### Verify a replay
 
