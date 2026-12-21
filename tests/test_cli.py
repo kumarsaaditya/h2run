@@ -11,8 +11,11 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
+import h2run
 
-SOURCE = Path(__file__).resolve().parents[1] / "src"
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+PACKAGE_ROOT = Path(h2run.__file__).resolve().parents[1]
 
 
 class SnapshotCliTests(unittest.TestCase):
@@ -36,11 +39,11 @@ class SnapshotCliTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True).strip()
 
-    def run_cli(self, *args, env=None):
+    def run_cli(self, *args, env=None, cwd=None):
         return subprocess.run(
             [sys.executable, "-B", "-m", "h2run", *map(str, args)],
-            cwd=self.repo,
-            env={**os.environ, "PYTHONPATH": str(SOURCE), **(env or {})},
+            cwd=self.repo if cwd is None else cwd,
+            env={**os.environ, "PYTHONPATH": str(PACKAGE_ROOT), **(env or {})},
             capture_output=True,
             text=True,
         )
@@ -95,12 +98,14 @@ class SnapshotCliTests(unittest.TestCase):
         self.assertFalse(local_runs.exists())
         self.assertFalse((remote / "ssh.log").exists())
 
-    def fake_cluster(self, mode="normal"):
-        local_home = self.root / "laptop"
-        remote_home = self.root / "hoffman2"
+    def fake_cluster(self, mode="normal", *, label=""):
+        root = self.root / label
+        root.mkdir(exist_ok=True)
+        local_home = root / "laptop"
+        remote_home = root / "hoffman2"
         local_home.mkdir()
         remote_home.mkdir()
-        binaries = self.root / "bin"
+        binaries = root / "bin"
         binaries.mkdir()
         programs = {
             "ssh": """
@@ -976,8 +981,61 @@ print(output)
         self.assertEqual(output.read_bytes(), saved)
         self.assertEqual(ssh_log.read_text(), original_calls)
 
+    def test_smoke_handoff_verifies_using_only_the_shared_bundle(self):
+        example = self.repo / "examples" / "smoke"
+        shutil.copytree(REPOSITORY / "examples" / "smoke", example)
+        self.git("add", "examples/smoke")
+        self.git(
+            "-c", "user.name=h2run test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "Add smoke fixture",
+        )
+
+        def finish_and_collect(submitted, env, remote):
+            self.assertEqual(submitted.returncode, 0, submitted.stderr)
+            run_id = json.loads(submitted.stdout)["run_id"]
+            source = remote / ".h2run/runs" / run_id / "source"
+            workload = subprocess.run(
+                ["bash", "examples/smoke/job.slurm"], cwd=source,
+                env={**os.environ, "SLURM_SUBMIT_DIR": str(source)}, capture_output=True, text=True,
+            )
+            self.assertEqual(workload.returncode, 0, workload.stderr)
+            env["TEST_SACCT"] = f"12345|h2run-{run_id}|COMPLETED|testcluster|0:0"
+            waited = self.run_cli("wait", run_id, "--timeout", "10", env=env)
+            self.assertEqual(waited.returncode, 0, waited.stderr)
+            collected = self.run_cli("collect", run_id, "--output", "results/smoke.json", env=env)
+            self.assertEqual(collected.returncode, 0, collected.stderr)
+            return run_id
+
+        sender, _, sender_cluster = self.fake_cluster()
+        submitted = self.run_cli(
+            "submit", "examples/smoke/job.slurm", "--account", "pi_example", "--json", env=sender,
+        )
+        baseline = finish_and_collect(submitted, sender, sender_cluster)
+        sender_bundle = self.root / "smoke.h2run"
+        exported = self.run_cli(
+            "export", baseline, "--out", sender_bundle, "--criteria", example / "verification.json", env=sender,
+        )
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+
+        recipient, recipient_runs, recipient_cluster = self.fake_cluster(label="recipient")
+        recipient_folder = self.root / "recipient"
+        self.assertFalse(recipient_runs.exists())
+        shutil.copyfile(sender_bundle, recipient_folder / "smoke.h2run")
+        replayed = self.run_cli(
+            "replay", "./smoke.h2run", "--account", "pi_labmate", "--json", env=recipient, cwd=recipient_folder,
+        )
+        replay = finish_and_collect(replayed, recipient, recipient_cluster)
+        self.assertEqual([run.name for run in recipient_runs.iterdir()], [replay])
+        verified = self.run_cli("verify", "./smoke.h2run", replay, "--json", env=recipient, cwd=recipient_folder)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        report = json.loads(verified.stdout)
+        self.assertTrue(report["verified"])
+        self.assertEqual(report["criteria_source"], "baseline_bundle")
+        check, = report["checks"]
+        self.assertEqual((check["name"], check["status"]), ("results/smoke.json", "match"))
+
     def test_classifier_demo_recovers_accuracy_with_one_parameter_replay(self):
-        example = SOURCE.parent / "examples" / "classifier"
+        example = REPOSITORY / "examples" / "classifier"
         shutil.copytree(example, self.repo / "examples" / "classifier")
         self.git("add", "examples/classifier")
         self.git(

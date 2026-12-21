@@ -342,3 +342,5 @@ Run the test suite from the repository root.
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+GitHub Actions builds and installs the wheel on Linux and macOS. The test suite includes the one-bundle smoke handoff with simulated Slurm.
