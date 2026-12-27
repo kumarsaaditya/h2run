@@ -153,6 +153,9 @@ import sys
 log = Path(os.environ["HOME"]) / "sbatch.json"
 with log.open("x", encoding="utf-8") as output:
     json.dump({"argv": sys.argv[1:], "cwd": os.getcwd()}, output)
+if os.environ["TEST_MODE"] == "lost-job-id":
+    # The scheduler accepted the job but the remote shell never received its ID.
+    sys.exit(255)
 print("12345;testcluster")
 """,
         }
@@ -382,6 +385,34 @@ print(output)
         record = json.loads((run / "submission.json").read_text())
         self.assertEqual(record["state"], "submitted")
         self.assertEqual(record["slurm_job_id"], "12345")
+
+    def test_delayed_accounting_recovers_after_disconnect_without_duplicate_submission(self):
+        env, local_runs, remote = self.fake_cluster(mode="lost-job-id")
+        submit = self.run_cli("submit", self.job, "--account", "pi_example", env=env)
+        self.assertNotEqual(submit.returncode, 0)
+        run, = local_runs.iterdir()
+        self.assertIn(run.name, submit.stderr)
+        staged = remote / ".h2run" / "runs" / run.name
+        self.assertTrue((remote / "sbatch.json").is_file())
+        self.assertFalse((staged / "job-id").exists())
+
+        # A fresh CLI process sees neither a queued job nor an accounting record yet.
+        lookup = self.run_cli("status", run.name, env=env)
+        self.assertIn("SUBMISSION_UNKNOWN", lookup.stdout)
+        self.assertNotIn("slurm_job_id", json.loads((run / "submission.json").read_text()))
+
+        env["TEST_SACCT"] = f"12345|h2run-{run.name}|COMPLETED|testcluster|0:0"
+        waited = self.run_cli("wait", run.name, "--timeout", "10", env=env)
+        self.assertEqual(waited.returncode, 0, waited.stderr)
+        (staged / "source" / "slurm-12345.out").write_text("finished")
+        collected = self.run_cli("collect", run.name, env=env)
+        self.assertEqual(collected.returncode, 0, collected.stderr)
+        self.assertEqual((Path(collected.stdout.strip()).parent / "files/slurm-12345.out").read_text(), "finished")
+        record = json.loads((run / "submission.json").read_text())
+        self.assertEqual((record["state"], record["slurm_job_id"]), ("submitted", "12345"))
+        self.assertEqual((remote / "ssh.log").read_text().splitlines(), [
+            "stage", "submit", "status", "status", "status", "collect",
+        ])
 
     def test_status_reads_queue_and_accounting(self):
         env, local_runs, _ = self.fake_cluster()

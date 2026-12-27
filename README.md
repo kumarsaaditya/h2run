@@ -117,6 +117,8 @@ Use the h2run ID from `submit` to see whether the job is queued, running, or fin
 h2run status run-a
 ```
 
+If a submission ends with an unknown outcome, keep the printed run ID. Use `h2run runs` to recover the ID after a terminal interruption. Check the same ID with `status` or `wait` after reconnecting. Neither command submits a job. Running `submit` again creates a fresh run and may duplicate work. If several jobs match, verify their IDs with the scheduler before taking further action.
+
 Use `wait` in a replay script when the next step depends on successful job completion.
 
 ```bash
