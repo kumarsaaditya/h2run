@@ -39,6 +39,19 @@ The original rules recommended rerunning five failed jobs before inspecting thei
 
 These are development fixtures, including related variations of the same change. They test the intended policy and cannot establish an accuracy rate for independent research projects.
 
+### Hosted comparison on 40 decisions
+
+One [recorded run](results/extended-choices.csv) of `synthetic-investigator-extended-v1` used `--choices-only` with the rules from `ad6197d` and the measurement code from `fe9730a`. We excluded 15 cases with fewer than two eligible checks.
+
+| Investigator | Expected first check | API errors | Median request | Estimated API cost |
+| --- | ---: | ---: | ---: | ---: |
+| Offline rules | 40/40 | — | — | $0 |
+| GPT-6.3 Astra | 35/40 | 0 | 2.716 s | $0.277 |
+
+Astra chose to inspect collected files in all five cases where a numeric metric changed under the same recorded configuration. The reference policy prefers repeating the job to check whether the change recurs. Looking at the files first can also be reasonable. These scores measure agreement with the reference policy. The rules were tuned on this suite and the model saw redacted evidence.
+
+The 40 calls reported 14,314 input tokens, no cached reads or writes, and 4,062 output tokens. At the supplied rates of $8 per million input and $40 per million output tokens, the estimated total was $0.276992. This is a token estimate for that run.
+
 ## Score the hosted model
 
 Replace `MODEL_ID` with an OpenAI model that supports Structured Outputs. The preview shows the six requests eligible for a model check. Set `OPENAI_API_KEY` in your environment to run the hosted comparison. Adding `--suite extended` selects 48 requests. Only `--send` makes billable calls.
