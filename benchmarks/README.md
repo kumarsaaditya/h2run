@@ -20,9 +20,19 @@ The two original investigators tied but missed different cases. The rules recomm
 
 The updated rules inspect files first when only recorded sizes or checksums change. We used these seven examples to develop the rule, so the improved score measures regression coverage. The hosted score predates the change.
 
+## Extended suite
+
+Run 55 additional synthetic comparisons offline. The default command still runs the seven original cases.
+
+```bash
+PYTHONPATH=src python3 -m h2run.benchmark --suite extended
+```
+
+The suite crosses source, input, library and parameter changes with five outcomes. It also covers simultaneous changes, metric drift, failed jobs, file changes, incomplete evidence and unchanged outcomes. Each case has a reviewable [expected first check](../src/h2run/scenarios.py). For ambiguous cases, the label expresses a preference about what to investigate first. It does not establish causality.
+
 ## Score the hosted model
 
-Replace `MODEL_ID` with an OpenAI model that supports Structured Outputs. The preview shows the six requests eligible for a model check. Set `OPENAI_API_KEY` in your environment to run the hosted comparison.
+Replace `MODEL_ID` with an OpenAI model that supports Structured Outputs. The preview shows the six requests eligible for a model check. Set `OPENAI_API_KEY` in your environment to run the hosted comparison. Adding `--suite extended` selects 48 requests. Only `--send` makes billable calls.
 
 ```bash
 PYTHONPATH=src python3 -m h2run.benchmark --model MODEL_ID

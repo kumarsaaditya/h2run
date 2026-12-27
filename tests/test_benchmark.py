@@ -2,11 +2,29 @@ import json
 import unittest
 from unittest.mock import patch
 
-from h2run.benchmark import evaluate
+from h2run.benchmark import benchmark_cases, evaluate
 from h2run.model import ModelError
 
 
 class InvestigatorBenchmarkTests(unittest.TestCase):
+    def test_extended_suite_has_distinct_comparisons_and_previews_only_eligible_cases(self):
+        cases = benchmark_cases("extended")
+        names = {case.name for case in cases}
+        self.assertEqual(len(names), 55)
+        self.assertFalse(names.intersection(case.name for case in benchmark_cases()))
+        self.assertEqual(len({json.dumps(c.comparison, sort_keys=True) for c in cases}), 55)
+        with patch("h2run.benchmark.ask_openai") as invoke:
+            preview = evaluate(suite="extended", model="fixture-model")
+        invoke.assert_not_called()
+        self.assertEqual(preview["dataset"], "synthetic-investigator-extended-v1")
+        self.assertEqual(preview["rules"]["total"], 55)
+        requests = preview["preview"]["requests"]
+        self.assertEqual({item["case"] for item in requests}, {c.name for c in cases if c.expected})
+        for item in requests:
+            data = json.loads(item["payload"]["input"])
+            self.assertEqual(set(data), {"finding", "candidates", "evidence"})
+            self.assertNotIn(item["case"], item["payload"]["input"])
+
     def test_baseline_and_preview_run_offline_and_keep_labels_out_of_requests(self):
         with patch("h2run.benchmark.ask_openai") as invoke:
             baseline = evaluate()

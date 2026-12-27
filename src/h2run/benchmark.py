@@ -9,6 +9,10 @@ import os
 from .diff import compare_receipts
 from .explain import plan_investigation
 from .model import ModelError, ask_openai, candidate_checks, model_request, validate_recommendation
+from .scenarios import extended_scenarios
+
+
+_SUITES = {"original": "synthetic-investigator-v1", "extended": "synthetic-investigator-extended-v1"}
 
 
 @dataclass(frozen=True)
@@ -22,13 +26,16 @@ class Case:
 def _receipt(
     run: str, *, source: str = "a", parameters: dict | None = None,
     metrics: dict | None = None, log: str | None = None, state: str = "COMPLETED",
-    exit_code: str = "0:0", collected: bool = True,
+    exit_code: str = "0:0", collected: bool = True, inputs: dict | None = None, runtime: dict | None = None,
 ) -> dict:
     files = {}
     if metrics is not None:
         files["results.json"] = json.dumps({"metrics": metrics}, sort_keys=True).encode()
     if log is not None:
         files["run.log"] = log.encode()
+
+    if runtime is not None:
+        files["runtime.json"] = json.dumps({"runtime": runtime}, sort_keys=True).encode()
 
     collection = {
         "collection_id": run * 32,
@@ -42,8 +49,11 @@ def _receipt(
             for name, data in files.items()
         ],
     }
+    if runtime is not None:
+        collection.update(runtime=runtime, runtime_path="runtime.json")
     return {
         "run_id": run * 32,
+        "input_sha256": {name: sha256(value.encode()).hexdigest() for name, value in (inputs or {}).items()},
         "git_commit": source * 40,
         "job_script": "job.slurm",
         "job_script_sha256": source * 64,
@@ -54,7 +64,14 @@ def _receipt(
     }
 
 
-def benchmark_cases() -> list[Case]:
+def benchmark_cases(suite: str = "original") -> list[Case]:
+    if suite == "extended":
+        return [
+            Case(name, expected, reason, compare_receipts(_receipt("1", **left), _receipt("2", **right)))
+            for name, expected, reason, left, right in extended_scenarios()
+        ]
+    if suite != "original":
+        raise ValueError(f"Unknown benchmark suite: {suite}")
     return [
         Case(
             "training_split_regression", "inspect_parameter_changes",
@@ -131,12 +148,12 @@ def _summarize(scores: list[dict]) -> dict:
     }
 
 
-def evaluate(*, model: str | None = None, send: bool = False) -> dict:
+def evaluate(*, model: str | None = None, send: bool = False, suite: str = "original") -> dict:
     rules = []
     hosted = []
     requests = []
     attempts = 0
-    for case in benchmark_cases():
+    for case in benchmark_cases(suite):
         baseline = plan_investigation(case.comparison)
         count = len(candidate_checks(baseline))
         rules.append(_score(case, baseline, count))
@@ -160,7 +177,7 @@ def evaluate(*, model: str | None = None, send: bool = False) -> dict:
         else:
             hosted.append(_score(case, result, count))
 
-    report = {"schema_version": 1, "dataset": "synthetic-investigator-v1", "rules": _summarize(rules)}
+    report = {"schema_version": 1, "dataset": _SUITES[suite], "rules": _summarize(rules)}
     if model is not None:
         if send:
             report["openai"] = {"model": model, "requests_attempted": attempts, **_summarize(hosted)}
@@ -171,6 +188,7 @@ def evaluate(*, model: str | None = None, send: bool = False) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", choices=_SUITES, default="original", help="Synthetic case set")
     parser.add_argument("--model", help="Preview requests for an OpenAI model")
     parser.add_argument("--send", action="store_true", help="Send the benchmark requests to OpenAI")
     args = parser.parse_args(argv)
@@ -181,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.send and not os.environ.get("OPENAI_API_KEY", "").strip():
         parser.error("Set OPENAI_API_KEY to send a model request.")
 
-    report = evaluate(model=args.model, send=args.send)
+    report = evaluate(model=args.model, send=args.send, suite=args.suite)
     print(json.dumps(report, indent=2))
     return int(report.get("openai", {}).get("errors", 0) > 0)
 
