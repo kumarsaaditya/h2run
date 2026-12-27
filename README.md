@@ -30,7 +30,19 @@ Host hoffman2
     User YOUR_HOFFMAN2_USERNAME
 ```
 
-Connect with `ssh hoffman2` and run `h2 whoami` on the cluster to find your Slurm account. Use that account in the examples below. [UCLA connection guide](https://www.hoffman2.idre.ucla.edu/Using-H2/Connecting/Connecting.html) · [UCLA Slurm guide](https://www.hoffman2.idre.ucla.edu/Using-H2/Computing/Computing-Slurm.html)
+Connect with `ssh hoffman2` and run `h2 whoami` on the cluster to find your Slurm account. Run `exit` to return to your laptop. Replace `pi_example` with your account in the examples below. [UCLA connection guide](https://www.hoffman2.oarc.ucla.edu/Using-H2/Connecting/Connecting.html) · [UCLA Slurm guide](https://www.hoffman2.oarc.ucla.edu/Using-H2/Computing/Computing-Slurm.html)
+
+### Reuse a login
+
+Submitting or collecting a job can open multiple SSH connections. On your own Mac or Linux laptop, you can add these lines inside the existing `Host hoffman2` block in `~/.ssh/config`. Keep the socket in a private directory such as `~/.ssh` with permissions `700`.
+
+```sshconfig
+    ControlMaster auto
+    ControlPath ~/.ssh/h2-%C
+    ControlPersist 10m
+```
+
+Run `ssh hoffman2 true` to authenticate, then `ssh -O check hoffman2` to confirm the connection is open. Other processes running as your local user can reuse this login. [OpenSSH](https://man.openbsd.org/ssh_config#ControlMaster) closes the connection after ten idle minutes. To close it sooner, finish any active transfers and run `ssh -O exit hoffman2`. Remove the three settings to disable reuse.
 
 ## Submit and share a run
 
