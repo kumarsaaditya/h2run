@@ -30,8 +30,22 @@ class InvestigationTests(unittest.TestCase):
             ],
         )
 
-    def test_investigation_repeats_the_after_run_when_source_matches(self):
-        report = self.report(("/collection/artifacts/results.json", {"sha256": "a"}, {"sha256": "b"}))
+    def test_only_changed_artifacts_prompt_inspection_before_a_rerun(self):
+        report = self.report(
+            ("/collection/artifacts/results~1data.bin", {"sha256": "a"}, {"sha256": "b"}),
+            ("/collection/artifacts/run.log", {"size_bytes": 4}, {"size_bytes": 8}),
+        )
+        plan = plan_investigation(report)
+        self.assertEqual(plan["recommendation"]["kind"], "inspect_collected_results")
+        self.assertEqual([item["field"] for item in plan["evidence"]], [
+            "/collection/artifacts/results~1data.bin", "/collection/artifacts/run.log",
+        ])
+
+    def test_changed_metric_still_prompts_repeat_when_result_file_changes(self):
+        report = self.report(
+            ("/collection/metrics/score", 0.95, 0.72),
+            ("/collection/artifacts/results.json", {"sha256": "a"}, {"sha256": "b"}),
+        )
         plan = plan_investigation(report)
         self.assertEqual(plan["recommendation"]["kind"], "repeat_after_run")
         self.assertEqual(plan["recommendation"]["run_id"], report["after"]["run_id"])

@@ -304,7 +304,7 @@ h2run explain run-a run-b
 h2run explain ./smoke.h2run run-b --out experiment.json
 ```
 
-By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. When an outcome changed, it checks for changes in source, declared inputs, observed software versions, and parameters. A parameter change can lead to a one-parameter replay. If the comparable configuration matches, the investigator suggests repeating the later run with the same inputs and runtime.
+By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. When an outcome changes, it checks for changes in source, declared inputs, observed software versions, and parameters. A parameter change can lead to a one-parameter replay. If only file sizes or checksums change, inspect the files first. A changing timestamp in a log can alter its checksum. If a metric changes with the same recorded configuration, repeat the later run to see whether the change recurs.
 
 `--out` saves a versioned investigation plan with the complete comparison and evidence pointers.
 

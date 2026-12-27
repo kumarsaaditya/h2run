@@ -8,7 +8,17 @@ PYTHONPATH=src python3 -m h2run.benchmark
 
 The benchmark compares the offline rules and optional hosted investigator on seven synthetic cases. The classifier case uses the measured result from the [controlled replay demo](../examples/classifier/README.md). Other fixtures cover a failed job after a source change, metric drift, a log-only change, missing evidence, and unchanged results. Each case has a documented expected first check.
 
-The current offline rules get **6 of 7** first checks and **3 of 4** when several checks are available. The missed case changes only an elapsed-time log while the accuracy stays the same. Inspecting the recorded outputs is the expected first check.
+### Seven-case development results
+
+| Investigator | Expected first check | Cases with multiple choices | API calls |
+| --- | ---: | ---: | ---: |
+| Offline rules at `335a0a3` | 6/7 | 3/4 | 0 |
+| GPT-6.3 Astra at `335a0a3`, one run | 6/7 | 3/4 | 6 |
+| Offline rules after the file inspection change | 7/7 | 4/4 | 0 |
+
+The two original investigators tied but missed different cases. The rules recommended rerunning a job when only an elapsed-time log changed. Astra recommended file inspection when a numeric score dropped with the same recorded configuration. Both hosted and offline scores include one unchanged case handled locally. Two more cases offer only a single choice.
+
+The updated rules inspect files first when only recorded sizes or checksums change. We used these seven examples to develop the rule, so the improved score measures regression coverage. The hosted score predates the change.
 
 ## Score the hosted model
 

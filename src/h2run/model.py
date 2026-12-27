@@ -5,7 +5,7 @@ import os
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .explain import repeat_run
+from .explain import inspect_collected_results, repeat_run
 
 
 _RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -42,13 +42,11 @@ def candidate_checks(plan: dict) -> dict[str, dict]:
         "inspect_source_changes", "inspect_input_changes", "inspect_runtime_changes", "inspect_parameter_changes",
     ):
         choices["repeat_after_run"] = repeat_run(plan["comparison"]["after"]["run_id"])
-    elif baseline["kind"] == "repeat_after_run":
-        choices["inspect_collected_results"] = {
-            "kind": "inspect_collected_results",
-            "description": (
-                "Inspect the recorded result files where available. Compare the values that matter "
-                "to the experiment and look for differences in formatting or runtime metadata."
-            ),
+    elif baseline["kind"] in ("repeat_after_run", "inspect_collected_results"):
+        # Keep the same options and order whichever check the offline rules prefer.
+        choices = {
+            "repeat_after_run": repeat_run(plan["comparison"]["after"]["run_id"]),
+            "inspect_collected_results": inspect_collected_results(),
         }
     return choices
 

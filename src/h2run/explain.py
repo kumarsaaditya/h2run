@@ -19,6 +19,16 @@ def repeat_run(run_id: str) -> dict:
     }
 
 
+def inspect_collected_results() -> dict:
+    return {
+        "kind": "inspect_collected_results",
+        "description": (
+            "Inspect the recorded result files where available. Compare the values that matter "
+            "to the experiment and look for differences in formatting or runtime metadata."
+        ),
+    }
+
+
 def plan_investigation(report: dict) -> dict:
     """Build a deterministic investigation from a versioned comparison."""
     source = []
@@ -103,6 +113,12 @@ def plan_investigation(report: dict) -> dict:
             ),
         }
         evidence = results[:1] + parameters + results[1:] + runtime_gaps
+    elif results and len(results) == len(report["changes"]) and all(
+        item["field"].startswith("/collection/artifacts/") for item in results
+    ):
+        finding = "Only the collected file sizes or checksums changed."
+        recommendation = inspect_collected_results()
+        evidence = results
     elif results:
         finding = "At least one comparable outcome changed with the same recorded source and parameters."
         recommendation = repeat_run(after_run)

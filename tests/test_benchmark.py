@@ -15,10 +15,15 @@ class InvestigatorBenchmarkTests(unittest.TestCase):
         self.assertEqual(baseline["dataset"], "synthetic-investigator-v1")
         self.assertEqual(baseline["rules"], preview["rules"])
         self.assertEqual(baseline["rules"]["total"], 7)
+        self.assertEqual(baseline["rules"]["correct"], 7)
         self.assertEqual(baseline["rules"]["multiple_candidate_cases"]["total"], 4)
         self.assertEqual(len(preview["preview"]["requests"]), 6)
         requests = {item["case"]: item["payload"] for item in preview["preview"]["requests"]}
         self.assertNotIn("unchanged_outcome", requests)
+        for case in ("metric_drift_with_same_configuration", "artifact_only_change"):
+            self.assertEqual(set(json.loads(requests[case]["input"])["candidates"]), {
+                "repeat_after_run", "inspect_collected_results",
+            })
         for payload in requests.values():
             self.assertEqual(set(json.loads(payload["input"])), {"finding", "candidates", "evidence"})
 
