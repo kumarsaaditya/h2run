@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "dataset": "synthetic-investigator-v1",
+  "rules": {
+    "correct": 6,
+    "total": 7,
+    "errors": 0,
+    "multiple_candidate_cases": {
+      "correct": 3,
+      "total": 4
+    },
+    "cases": [
+      {
+        "case": "training_split_regression",
+        "expected": "inspect_parameter_changes",
+        "reason": "In the classifier demo, restoring the training split recovered accuracy with the later seed.",
+        "recommended": "inspect_parameter_changes",
+        "correct": true,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "source_change_with_failed_job",
+        "expected": "inspect_source_changes",
+        "reason": "The script changed alongside job state and exit code. Inspect that change first.",
+        "recommended": "inspect_source_changes",
+        "correct": true,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "metric_drift_with_same_configuration",
+        "expected": "repeat_after_run",
+        "reason": "The recorded configuration matches. A repeat tests whether the numeric change recurs.",
+        "recommended": "repeat_after_run",
+        "correct": true,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "artifact_only_change",
+        "expected": "inspect_collected_results",
+        "reason": "The fixture changes an elapsed-time log while the reported accuracy matches.",
+        "recommended": "repeat_after_run",
+        "correct": false,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "missing_collection",
+        "expected": "collect_missing_results",
+        "reason": "The missing collection is necessary to compare the outcomes.",
+        "recommended": "collect_missing_results",
+        "correct": true,
+        "candidate_count": 1,
+        "error": null
+      },
+      {
+        "case": "one_sided_measurement",
+        "expected": "collect_comparable_results",
+        "reason": "A measurement appears on one receipt only. Collect a matching measurement first.",
+        "recommended": "collect_comparable_results",
+        "correct": true,
+        "candidate_count": 1,
+        "error": null
+      },
+      {
+        "case": "unchanged_outcome",
+        "expected": null,
+        "reason": "Both receipts record the same configuration, result, and checksum.",
+        "recommended": null,
+        "correct": true,
+        "candidate_count": 0,
+        "error": null
+      }
+    ]
+  },
+  "openai": {
+    "model": "gpt-6.3-astra",
+    "requests_attempted": 6,
+    "correct": 6,
+    "total": 7,
+    "errors": 0,
+    "multiple_candidate_cases": {
+      "correct": 3,
+      "total": 4
+    },
+    "cases": [
+      {
+        "case": "training_split_regression",
+        "expected": "inspect_parameter_changes",
+        "reason": "In the classifier demo, restoring the training split recovered accuracy with the later seed.",
+        "recommended": "inspect_parameter_changes",
+        "correct": true,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "source_change_with_failed_job",
+        "expected": "inspect_source_changes",
+        "reason": "The script changed alongside job state and exit code. Inspect that change first.",
+        "recommended": "inspect_source_changes",
+        "correct": true,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "metric_drift_with_same_configuration",
+        "expected": "repeat_after_run",
+        "reason": "The recorded configuration matches. A repeat tests whether the numeric change recurs.",
+        "recommended": "inspect_collected_results",
+        "correct": false,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "artifact_only_change",
+        "expected": "inspect_collected_results",
+        "reason": "The fixture changes an elapsed-time log while the reported accuracy matches.",
+        "recommended": "inspect_collected_results",
+        "correct": true,
+        "candidate_count": 2,
+        "error": null
+      },
+      {
+        "case": "missing_collection",
+        "expected": "collect_missing_results",
+        "reason": "The missing collection is necessary to compare the outcomes.",
+        "recommended": "collect_missing_results",
+        "correct": true,
+        "candidate_count": 1,
+        "error": null
+      },
+      {
+        "case": "one_sided_measurement",
+        "expected": "collect_comparable_results",
+        "reason": "A measurement appears on one receipt only. Collect a matching measurement first.",
+        "recommended": "collect_comparable_results",
+        "correct": true,
+        "candidate_count": 1,
+        "error": null
+      },
+      {
+        "case": "unchanged_outcome",
+        "expected": null,
+        "reason": "Both receipts record the same configuration, result, and checksum.",
+        "recommended": null,
+        "correct": true,
+        "candidate_count": 0,
+        "error": null
+      }
+    ]
+  }
+}
