@@ -42,3 +42,15 @@ PYTHONPATH=src python3 -m h2run.benchmark --model MODEL_ID --send
 The JSON report lists the expected and actual checks, total correct, error count, and score on cases with multiple eligible checks. The unchanged case uses the offline finding. A failed call or invalid recommendation is counted as an error and makes the command exit with status 1 after printing the report.
 
 Use the case results to see which checks the model improves or misses. The fixtures measure behavior on these public scenarios. A lab pilot can measure effectiveness on real research workflows.
+
+### Measure decisions, latency and cost
+
+Use `--choices-only` to exclude cases where only one check or no check is available. This filters both investigators to the same cases. Preview the 40 requests in the extended suite locally before deciding whether to run them.
+
+```bash
+PYTHONPATH=src python3 -m h2run.benchmark --suite extended --choices-only --model MODEL_ID
+```
+
+For a paid run, append `--send`. Optionally pass `--prices INPUT CACHED OUTPUT` with the model's current USD rates per million input, cached input and output tokens. For example, `--prices 8 0.40 40` assigns a lower rate to cached reads. Check the [model pricing](https://developers.openai.com/api/docs/pricing) for your service tier first.
+
+The hosted report includes the median elapsed time across attempts, individual request durations in milliseconds, provider token counts and the rates supplied. Duration includes network time and recommendation validation. Local fallbacks do not count as requests. The estimate excludes taxes, credits and service adjustments. It stays `null` if rates are omitted, any attempt lacks usable counts or [cache writes](https://developers.openai.com/api/docs/guides/prompt-caching) require separate pricing. Use the provider dashboard for actual charges.

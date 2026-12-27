@@ -2,9 +2,12 @@
 
 import argparse
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 import os
+from statistics import median
+from time import perf_counter
 
 from .diff import compare_receipts
 from .explain import plan_investigation
@@ -148,14 +151,49 @@ def _summarize(scores: list[dict]) -> dict:
     }
 
 
-def evaluate(*, model: str | None = None, send: bool = False, suite: str = "original") -> dict:
+def _rate(value: str) -> Decimal:
+    try:
+        rate = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("Enter a numeric price.") from None
+    if not rate.is_finite() or rate < 0:
+        raise argparse.ArgumentTypeError("Prices must be finite and nonnegative.")
+    return rate
+
+
+def _measurements(calls: list[dict], prices: list[Decimal] | None) -> dict:
+    records = [call["usage"] for call in calls if call["usage"]]
+    report = {
+        "median_request_ms": round(median(c["elapsed_ms"] for c in calls), 3) if calls else None,
+        "requests_with_usage": len(records),
+        "estimated_cost_usd": None,
+    }
+    if prices is not None:
+        report["usd_per_million"] = dict(zip(("input", "cached_input", "output"), map(str, prices)))
+    if not records or len(records) != len(calls):
+        return report
+    totals = {key: sum(item[key] for item in records) for key in records[0]}
+    report["usage"] = totals
+    if prices is not None and not totals["cache_write_tokens"]:
+        regular = totals["input_tokens"] - totals["cached_tokens"]
+        cost = regular * prices[0] + totals["cached_tokens"] * prices[1] + totals["output_tokens"] * prices[2]
+        report["estimated_cost_usd"] = format(cost / 1_000_000, "f")
+    return report
+
+
+def evaluate(
+    *, model: str | None = None, send: bool = False, suite: str = "original",
+    choices_only: bool = False, prices: list[Decimal] | None = None,
+) -> dict:
     rules = []
     hosted = []
     requests = []
-    attempts = 0
+    calls = []
     for case in benchmark_cases(suite):
         baseline = plan_investigation(case.comparison)
         count = len(candidate_checks(baseline))
+        if choices_only and count < 2:
+            continue
         rules.append(_score(case, baseline, count))
         if model is None:
             continue
@@ -169,18 +207,28 @@ def evaluate(*, model: str | None = None, send: bool = False, suite: str = "orig
             requests.append({"case": case.name, "payload": payload})
             continue
 
-        attempts += 1
+        usage = {}
+        start = perf_counter()
         try:
-            result = validate_recommendation(baseline, model, ask_openai(payload))
+            result = validate_recommendation(baseline, model, ask_openai(payload, usage=usage))
         except ModelError as error:
             hosted.append(_score(case, baseline, count, error=str(error)))
         else:
             hosted.append(_score(case, result, count))
+        elapsed = round((perf_counter() - start) * 1000, 3)
+        hosted[-1].update(elapsed_ms=elapsed, usage=usage or None)
+        calls.append(hosted[-1])
 
-    report = {"schema_version": 1, "dataset": _SUITES[suite], "rules": _summarize(rules)}
+    report = {
+        "schema_version": 1, "dataset": _SUITES[suite], "choices_only": choices_only,
+        "rules": _summarize(rules),
+    }
     if model is not None:
         if send:
-            report["openai"] = {"model": model, "requests_attempted": attempts, **_summarize(hosted)}
+            report["openai"] = {
+                "model": model, "requests_attempted": len(calls),
+                **_summarize(hosted), **_measurements(calls, prices),
+            }
         else:
             report["preview"] = {"model": model, "requests": requests}
     return report
@@ -189,6 +237,9 @@ def evaluate(*, model: str | None = None, send: bool = False, suite: str = "orig
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=_SUITES, default="original", help="Synthetic case set")
+    parser.add_argument("--choices-only", action="store_true", help="Score only cases with competing checks")
+    parser.add_argument("--prices", nargs=3, type=_rate, metavar=("INPUT", "CACHED", "OUTPUT"),
+                        help="Estimate USD from prices per million tokens")
     parser.add_argument("--model", help="Preview requests for an OpenAI model")
     parser.add_argument("--send", action="store_true", help="Send the benchmark requests to OpenAI")
     args = parser.parse_args(argv)
@@ -196,10 +247,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--model requires a nonempty model name")
     if args.send and args.model is None:
         parser.error("--send requires --model")
+    if args.prices and not args.send:
+        parser.error("--prices requires --send")
     if args.send and not os.environ.get("OPENAI_API_KEY", "").strip():
         parser.error("Set OPENAI_API_KEY to send a model request.")
 
-    report = evaluate(model=args.model, send=args.send, suite=args.suite)
+    report = evaluate(model=args.model, send=args.send, suite=args.suite,
+                      choices_only=args.choices_only, prices=args.prices)
     print(json.dumps(report, indent=2))
     return int(report.get("openai", {}).get("errors", 0) > 0)
 

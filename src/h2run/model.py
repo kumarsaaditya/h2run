@@ -172,7 +172,27 @@ def model_request(plan: dict, model: str) -> dict:
     }
 
 
-def ask_openai(payload: dict) -> object:
+def _token_counts(response: dict) -> dict[str, int]:
+    usage = response.get("usage")
+    if not isinstance(usage, dict):
+        return {}
+    details = usage.get("input_tokens_details", {})
+    if not isinstance(details, dict):
+        return {}
+    counts = {
+        "input_tokens": usage.get("input_tokens"),
+        "cached_tokens": details.get("cached_tokens", 0),
+        "cache_write_tokens": details.get("cache_write_tokens", 0),
+        "output_tokens": usage.get("output_tokens"),
+    }
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        return {}
+    if counts["cached_tokens"] + counts["cache_write_tokens"] > counts["input_tokens"]:
+        return {}
+    return counts
+
+
+def ask_openai(payload: dict, *, usage: dict | None = None) -> object:
     """Send one explicitly requested Responses API call and parse its result."""
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not api_key:
@@ -199,6 +219,8 @@ def ask_openai(payload: dict) -> object:
         response = json.loads(raw)
     except ValueError as error:
         raise ModelError("OpenAI returned an invalid JSON response.") from error
+    if usage is not None and isinstance(response, dict):
+        usage.update(_token_counts(response))
     if not isinstance(response, dict) or response.get("status") != "completed":
         raise ModelError("OpenAI did not complete the recommendation.")
 

@@ -188,6 +188,23 @@ class HostedInvestigationTests(unittest.TestCase):
                     request.assert_called_once()
                     self.assertFalse(output.exists())
 
+    def test_usage_returns_only_numeric_counters_and_rejects_inconsistent_totals(self):
+        for cached in (25, 200, True):
+            body = json.loads(self.response(self.proposal).read())
+            body["usage"] = {
+                "input_tokens": 100, "output_tokens": 5, "private": "hidden",
+                "input_tokens_details": {"cached_tokens": cached},
+            }
+            usage = {}
+            with (
+                patch("h2run.model.urlopen", return_value=BytesIO(json.dumps(body).encode())),
+                patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}),
+            ):
+                self.assertEqual(ask_openai(model_request(self.plan, "test-model"), usage=usage), self.proposal)
+            self.assertEqual(usage, {
+                "input_tokens": 100, "cached_tokens": 25, "cache_write_tokens": 0, "output_tokens": 5,
+            } if cached == 25 else {})
+
     def test_provider_refusal_is_reported(self):
         raw = BytesIO(json.dumps({
             "status": "completed",
