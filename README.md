@@ -44,6 +44,8 @@ Submitting or collecting a job can open multiple SSH connections. On your own Ma
 
 Run `ssh hoffman2 true` to authenticate, then `ssh -O check hoffman2` to confirm the connection is open. Other processes running as your local user can reuse this login. [OpenSSH](https://man.openbsd.org/ssh_config#ControlMaster) closes the connection after ten idle minutes. To close it sooner, finish any active transfers and run `ssh -O exit hoffman2`. Remove the three settings to disable reuse.
 
+[How h2run works](docs/architecture.md)
+
 ## Submit and share a run
 
 Preview the included CPU smoke job from a clean Git checkout. The preview runs locally and prints the source commit, checksums, and Slurm command. See [Slurm's submission reference](https://slurm.schedmd.com/sbatch.html).
