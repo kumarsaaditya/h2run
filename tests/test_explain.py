@@ -64,6 +64,24 @@ class InvestigationTests(unittest.TestCase):
             {"/comparison/changes/0", "/comparison/changes/1"},
         )
 
+    def test_failed_job_prompts_inspection_but_a_recovery_does_not_report_failure(self):
+        for before, after, expected in (
+            ("COMPLETED", "TIMEOUT", "inspect_collected_results"),
+            ("TIMEOUT", "COMPLETED", "repeat_after_run"),
+        ):
+            report = self.report(("/collection/state", before, after))
+            self.assertEqual(plan_investigation(report)["recommendation"]["kind"], expected)
+
+    def test_mismatched_measurements_take_precedence_over_their_file_checksum(self):
+        report = self.report(
+            ("/collection/metrics/score", 1, None),
+            ("/collection/metrics/accuracy", None, 1),
+            ("/collection/artifacts/results.json", {"sha256": "a"}, {"sha256": "b"}),
+        )
+        plan = plan_investigation(report)
+        self.assertEqual(plan["recommendation"]["kind"], "collect_comparable_results")
+        self.assertEqual(plan["evidence"][0]["field"], "/collection/metrics/score")
+
     def test_changed_input_takes_precedence_over_parameter_replay(self):
         report = self.report(
             ("/parameters/SEED", "42", "43"),

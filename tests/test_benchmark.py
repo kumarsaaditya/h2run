@@ -20,8 +20,10 @@ class InvestigatorBenchmarkTests(unittest.TestCase):
         self.assertEqual(preview["rules"]["total"], 55)
         requests = preview["preview"]["requests"]
         self.assertEqual({item["case"] for item in requests}, {c.name for c in cases if c.expected})
+        expected = {case.name: case.expected for case in cases}
         for item in requests:
             data = json.loads(item["payload"]["input"])
+            self.assertIn(expected[item["case"]], data["candidates"])
             self.assertEqual(set(data), {"finding", "candidates", "evidence"})
             self.assertNotIn(item["case"], item["payload"]["input"])
 

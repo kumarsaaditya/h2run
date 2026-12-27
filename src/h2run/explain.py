@@ -23,8 +23,8 @@ def inspect_collected_results() -> dict:
     return {
         "kind": "inspect_collected_results",
         "description": (
-            "Inspect the recorded result files where available. Compare the values that matter "
-            "to the experiment and look for differences in formatting or runtime metadata."
+            "Inspect the recorded files and job logs before rerunning. Check for failure messages, "
+            "formatting changes and runtime metadata."
         ),
     }
 
@@ -64,6 +64,12 @@ def plan_investigation(report: dict) -> dict:
         if report[side]["collection_id"] is None
     ]
     after_run = report["after"]["run_id"]
+    only_files = all(item["field"].startswith("/collection/artifacts/") for item in results)
+    failed = any(
+        (change["path"] == "/collection/state" and change["after"] != "COMPLETED")
+        or (change["path"] == "/collection/exit_code" and change["after"] not in (None, "0:0"))
+        for change in report["changes"]
+    )
 
     if missing:
         finding = "At least one receipt has no output collection."
@@ -72,6 +78,14 @@ def plan_investigation(report: dict) -> dict:
             "description": "Collect the same relevant outputs from both runs and compare the updated receipts.",
         }
         evidence = missing
+    elif gaps and only_files:
+        # A new metric changes its file checksum even when no shared measurement changed.
+        finding = "The receipts contain different sets of recorded results."
+        recommendation = {
+            "kind": "collect_comparable_results",
+            "description": "Collect matching measurements, output paths and Slurm exit codes where available.",
+        }
+        evidence = gaps + results
     elif results and source:
         finding = "The recorded source and at least one comparable outcome changed."
         recommendation = {
@@ -113,9 +127,11 @@ def plan_investigation(report: dict) -> dict:
             ),
         }
         evidence = results[:1] + parameters + results[1:] + runtime_gaps
-    elif results and len(results) == len(report["changes"]) and all(
-        item["field"].startswith("/collection/artifacts/") for item in results
-    ):
+    elif results and failed:
+        finding = "The later job reported a failure with the same recorded source and settings."
+        recommendation = inspect_collected_results()
+        evidence = results
+    elif results and only_files and len(results) == len(report["changes"]):
         finding = "Only the collected file sizes or checksums changed."
         recommendation = inspect_collected_results()
         evidence = results
@@ -123,15 +139,6 @@ def plan_investigation(report: dict) -> dict:
         finding = "At least one comparable outcome changed with the same recorded source and parameters."
         recommendation = repeat_run(after_run)
         evidence = results + runtime_gaps
-    elif gaps:
-        finding = "The receipts contain different sets of recorded results."
-        recommendation = {
-            "kind": "collect_comparable_results",
-            "description": (
-                "Collect matching output paths and include Slurm exit codes where available."
-            ),
-        }
-        evidence = gaps
     else:
         finding = "The comparable recorded outcomes show no changes."
         recommendation = None
