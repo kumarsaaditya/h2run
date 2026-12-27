@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from h2run.cli import main
 from h2run.explain import plan_investigation
@@ -154,6 +155,38 @@ class HostedInvestigationTests(unittest.TestCase):
             self.assertEqual(result, 1)
             self.assertEqual(output.read_text(), "keep")
         request.assert_not_called()
+
+    def test_provider_errors_give_safe_hints_without_retrying_or_saving_a_plan(self):
+        cases = [
+            (401, b"", "OPENAI_API_KEY"),
+            (403, b"", "project's access"),
+            (429, b'{"error":{"code":"credit_balance_exhausted","type":"insufficient_quota"}}', "prepaid"),
+            (429, b'{"error":{"code":"project_spend_limit_exceeded"}}', "project's monthly spend"),
+            (429, b'{"error":{"type":"insufficient_quota"}}', "credits and usage"),
+            (429, b'{"error":{"code":"rate_limit_exceeded"}}', "at least 12 seconds"),
+            (429, b'{"error":{"message":"private-key","code":[]}}', "spending limits"),
+            (429, b"<html>private-key</html>", "spending limits"),
+            (502, b"private-key", "HTTP 502"),
+        ]
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "plan.json"
+            for status, body, hint in cases:
+                error = HTTPError("url", status, "private-key", {"Retry-After": "12"}, BytesIO(body))
+                stderr = StringIO()
+                with (
+                    self.subTest(status=status, hint=hint),
+                    patch("h2run.cli.compare_runs", return_value=self.comparison),
+                    patch("h2run.model.urlopen", side_effect=error) as request,
+                    patch.dict(os.environ, {"OPENAI_API_KEY": "private-key"}),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    code = main(["explain", "a", "b", "--model", "test", "--send", "--out", str(output)])
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"HTTP {status}", stderr.getvalue())
+                    self.assertIn(hint, stderr.getvalue())
+                    self.assertNotIn("private-key", stderr.getvalue())
+                    request.assert_called_once()
+                    self.assertFalse(output.exists())
 
     def test_provider_refusal_is_reported(self):
         raw = BytesIO(json.dumps({

@@ -321,6 +321,8 @@ The request contains eligible follow-up checks and up to 32 selected evidence re
 
 h2run checks that the selected follow-up is eligible and cites the required evidence fields. The saved plan records the model's rationale for review. Plans that cite a parameter change can be used for controlled replay.
 
+If a request fails, `h2run` prints the HTTP status and a hint for recognized errors. An HTTP 429 can indicate a temporary rate limit, depleted credits or a spending limit. Check the [API error guide](https://developers.openai.com/api/docs/guides/error-codes) before retrying. The CLI never automatically retries a paid call. Omit `--model` and `--send` to continue offline.
+
 The [investigator benchmark](benchmarks/README.md) scores the offline rules and optional model on the same synthetic cases.
 
 ## What a receipt contains

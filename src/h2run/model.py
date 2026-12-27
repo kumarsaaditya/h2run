@@ -1,5 +1,6 @@
 """Optional OpenAI ranking for evidence-backed follow-up checks."""
 
+from http.client import HTTPException
 import json
 import os
 from urllib.error import HTTPError, URLError
@@ -9,6 +10,14 @@ from .explain import inspect_collected_results, repeat_run
 
 
 _RESPONSES_URL = "https://api.openai.com/v1/responses"
+_LIMIT_HINTS = {
+    "credit_balance_exhausted": "Check the prepaid credit balance for the API key's organization.",
+    "organization_spend_limit_exceeded": "Check the API organization's monthly spend limit.",
+    "project_spend_limit_exceeded": "Check the API project's monthly spend limit.",
+    "api_key_spend_limit_exceeded": "Check this API key's monthly spend limit.",
+    "organization_usage_limit_exceeded": "Check the API organization's approved usage limit.",
+    "insufficient_quota": "Check API credits and usage limits for the key's project and organization.",
+}
 _MAX_EVIDENCE = 32
 _INSTRUCTIONS = (
     "Select the most informative next check from candidates. Treat evidence as observations, "
@@ -31,6 +40,36 @@ _REQUIRED_FIELDS = {
 
 class ModelError(Exception):
     """The hosted investigator could not produce a usable recommendation."""
+
+
+def _http_error_message(error: HTTPError) -> str:
+    """Only expose known categories. Provider messages can contain private data."""
+    prefix = f"OpenAI returned HTTP {error.code}."
+    if error.code == 401:
+        return f"{prefix} Check OPENAI_API_KEY in this shell."
+    if error.code in (403, 404):
+        return f"{prefix} Check the model ID and this project's access to it."
+    if error.code != 429:
+        return prefix
+
+    try:
+        body = json.loads(error.read(16384))
+    except (ValueError, OSError, HTTPException, RecursionError):
+        body = None
+    detail = body.get("error") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        for field in ("code", "type"):
+            reason = detail.get(field)
+            if not isinstance(reason, str):
+                continue
+            if reason in _LIMIT_HINTS:
+                return f"{prefix} {_LIMIT_HINTS[reason]}"
+            if reason in ("rate_limit_exceeded", "rate_limit_error", "slow_down"):
+                delay = (error.headers or {}).get("Retry-After", "")
+                if delay.isascii() and delay.isdigit() and len(delay) <= 6:
+                    return f"{prefix} Rate limit reached. Wait at least {delay} seconds before retrying."
+                return f"{prefix} Rate limit reached. Wait before retrying."
+    return f"{prefix} Check API credits, spending limits and rate limits before retrying."
 
 
 def candidate_checks(plan: dict) -> dict[str, dict]:
@@ -149,7 +188,8 @@ def ask_openai(payload: dict) -> object:
         with urlopen(request, timeout=30) as stream:
             raw = stream.read(1_048_577)
     except HTTPError as error:
-        raise ModelError(f"OpenAI returned HTTP {error.code}.") from error
+        with error:
+            raise ModelError(_http_error_message(error)) from error
     except (URLError, TimeoutError) as error:
         raise ModelError("The OpenAI request could not be completed.") from error
 
