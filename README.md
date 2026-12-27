@@ -81,7 +81,13 @@ h2run inspect ./smoke.h2run --script
 h2run replay ./smoke.h2run --account pi_example --dry-run
 ```
 
-After review, submit the replay without `--dry-run`. Use its new run ID in place of `REPLAY_ID`.
+After review, submit the replay once.
+
+```bash
+h2run replay ./smoke.h2run --account pi_example
+```
+
+Use the new run ID in place of `REPLAY_ID`.
 
 ```bash
 h2run wait REPLAY_ID --timeout 3600 &&

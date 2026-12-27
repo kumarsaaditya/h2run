@@ -1,6 +1,6 @@
 # Release h2run
 
-A push runs CI. Only the manually dispatched [Publish to PyPI workflow](../.github/workflows/publish.yml) can request a PyPI identity. It builds from the selected Git tag, checks the version and installs and tests the wheel. A separate job downloads those distributions and publishes them using [Trusted Publishing](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
+A push runs CI. Only the manually dispatched [Publish to PyPI workflow](https://github.com/kumarsaaditya/h2run/blob/main/.github/workflows/publish.yml) can request a PyPI identity. It builds from the selected Git tag, checks the version and installs and tests the wheel. A separate job downloads those distributions and publishes them using [Trusted Publishing](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
 
 ## One-time setup
 
@@ -25,8 +25,9 @@ A pending publisher does not reserve the project name. Keep credentials out of t
 4. After publication, check the install from a new environment outside the checkout.
 
 ```bash
-python3 -m venv /tmp/h2run-release-check
-/tmp/h2run-release-check/bin/python -m pip install h2run==0.1.0
-/tmp/h2run-release-check/bin/h2run --version
-/tmp/h2run-release-check/bin/python -m h2run.benchmark
+CHECK_DIR=$(mktemp -d)
+python3 -m venv "$CHECK_DIR"
+"$CHECK_DIR"/bin/python -m pip install h2run==0.1.0
+"$CHECK_DIR"/bin/h2run --version
+"$CHECK_DIR"/bin/python -m h2run.benchmark
 ```

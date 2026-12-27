@@ -10,7 +10,7 @@ This example trains a nearest-centroid classifier on synthetic data and measures
 
 ## Walkthrough
 
-The [74-second video](../../docs/demo.mp4) presents selected CLI output captured from three saved Hoffman2 receipts. The command timing is illustrative. Shell variables stand in for the original run IDs, and the video omits account details.
+The [74-second video](https://raw.githubusercontent.com/kumarsaaditya/h2run/main/docs/demo.mp4) presents selected CLI output captured from three saved Hoffman2 receipts. The command timing is illustrative. Shell variables stand in for the original run IDs, and the video omits account details.
 
 | Time | Observation |
 | --- | --- |

@@ -137,7 +137,7 @@ Create a `.h2run` bundle from a locally saved run.
 h2run export run-a --out smoke.h2run
 ```
 
-Export works offline and verifies the saved source archive and job script checksums before writing the bundle. The bundle is a ZIP with two entries:
+Export works offline and verifies the saved source archive and job script checksums before writing the bundle. The ZIP bundle contains two entries.
 
 | Entry | Contents |
 | --- | --- |
@@ -286,7 +286,7 @@ Use `explain` with local run IDs, exported bundles, or one of each.
 
 ```bash
 h2run explain run-a run-b
-h2run explain ./smoke.h2run run-b --out experiment.json
+h2run explain ./smoke.h2run run-b --out .h2run/experiment.json
 ```
 
 By default, the investigator runs offline and uses rules to suggest the next check. It asks for matching results when the collections are incomplete. When an outcome changes, it checks for changes in source, declared inputs, observed software versions, and parameters. A parameter change can lead to a one-parameter replay. When a later job fails with unchanged settings, inspect its log first. The investigator also suggests inspecting files when only sizes or checksums change. A changing timestamp in a log can alter its checksum. If a metric changes with the same recorded configuration, repeat the later run to see whether the change recurs.
@@ -299,7 +299,7 @@ Choose an OpenAI model that supports Structured Outputs and replace `MODEL_ID` w
 
 ```bash
 h2run explain run-a run-b --model MODEL_ID
-h2run explain run-a run-b --model MODEL_ID --send --out experiment.json
+h2run explain run-a run-b --model MODEL_ID --send --out .h2run/experiment.json
 ```
 
 The request contains eligible follow-up checks and up to 32 selected evidence references. It uses redacted receipt fields such as artifact sizes, scheduler states, and whether checksums changed. For parameter, input, and software version changes, it shows whether a value was present on each side. For metric changes, it shows presence and direction. Names and values for those fields stay out of hosted requests. Source files, raw logs, file names, run IDs, and checksum values stay local. When the receipts point to no follow-up, h2run returns the offline finding.
