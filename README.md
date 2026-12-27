@@ -6,6 +6,10 @@ Submit a Slurm job from your laptop, save the exact code and settings, and hand 
 
 [Command guide](https://github.com/kumarsaaditya/h2run/blob/main/docs/guide.md) · [Architecture diagram](https://github.com/kumarsaaditya/h2run/blob/main/docs/architecture.md) · [Classifier example](https://github.com/kumarsaaditya/h2run/tree/main/examples/classifier) · [Benchmarks](https://github.com/kumarsaaditya/h2run/tree/main/benchmarks)
 
+[![A replay matches the baseline accuracy in h2run](https://raw.githubusercontent.com/kumarsaaditya/h2run/main/docs/demo.png)](https://raw.githubusercontent.com/kumarsaaditya/h2run/main/docs/demo.mp4)
+
+[Watch the 74-second demo](https://raw.githubusercontent.com/kumarsaaditya/h2run/main/docs/demo.mp4) · [Follow the commands](https://github.com/kumarsaaditya/h2run/blob/main/examples/classifier/README.md)
+
 ## A regression on Hoffman2
 
 A nearest-centroid classifier got two fewer predictions right after both the training split and the random seed changed. The table shows three completed Hoffman2 jobs on the same eight synthetic examples.

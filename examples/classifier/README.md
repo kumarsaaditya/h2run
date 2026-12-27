@@ -8,6 +8,20 @@ This example trains a nearest-centroid classifier on synthetic data and measures
 | Changed | `shifted-v1` | 19 | 6 of 8 |
 | Controlled replay | `balanced-v1` | 19 | 8 of 8 |
 
+## Walkthrough
+
+The [74-second video](../../docs/demo.mp4) presents selected CLI output captured from three saved Hoffman2 receipts. The command timing is illustrative. Shell variables stand in for the original run IDs, and the video omits account details.
+
+| Time | Observation |
+| --- | --- |
+| 0:00 | Inspect the completed baseline and its 8 correct predictions. |
+| 0:09 | Compare receipts. Both the seed and training split changed, and accuracy fell to 75%. |
+| 0:19 | Ask the offline investigator to recommend a follow-up. |
+| 0:31 | Preview restoring only the split while retaining seed 19. |
+| 0:43 | Trace the completed replay to its parent. |
+| 0:53 | Check that only the split changed among the parameters. |
+| 1:02 | Verify accuracy, counts and the Python version against the original baseline. |
+
 ## Run on Hoffman2
 
 From a clean checkout with [Hoffman2 access configured](../../README.md#connect-to-hoffman2), submit both variants. Replace `pi_example` with your account.
