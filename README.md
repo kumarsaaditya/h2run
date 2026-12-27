@@ -57,6 +57,8 @@ Connect with `ssh hoffman2`, run `h2 whoami` on Hoffman2 to find your Slurm acco
 
 ## Run the smoke handoff
 
+Already have a bundle? Follow the [recipient instructions](https://github.com/kumarsaaditya/h2run/blob/main/docs/pilot.md) to inspect, replay and verify it.
+
 The included CPU job requests one core, 512 MB and up to five minutes. Submit it once and copy the 32-character **Run ID**.
 
 ```bash
