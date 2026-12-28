@@ -8,12 +8,12 @@ Please note how much hands-on time you spend, how long the queue takes and the f
 
 Use Python 3.10 or later, Git, OpenSSH and a working `ssh hoffman2` login. [Set up the SSH alias](https://github.com/kumarsaaditya/h2run#connect-to-hoffman2) if needed. Run `h2 whoami` on the cluster to find your account, then `exit` to return to your laptop.
 
-From the directory containing the bundle, install h2run in an isolated environment if you need it.
+From the directory containing `smoke.h2run`, install the pilot version from [PyPI](https://pypi.org/project/h2run/0.1.0/) in a virtual environment.
 
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install "git+https://github.com/kumarsaaditya/h2run.git"
+python -m pip install h2run==0.1.0
 h2run --version
 ```
 
